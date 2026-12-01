@@ -135,6 +135,7 @@ class ExperimentIn(BaseModel):
     profile_id: Optional[int] = None
     plan_params: Optional[dict] = None
     channels: Optional[list[str]] = None
+    rules: Optional[list[dict]] = None
     notes: str = ""
     author: str = ""
 
@@ -151,6 +152,7 @@ class ExperimentPatch(BaseModel):
     plan_params: Optional[dict] = None
     reactor_id: Optional[str] = None
     channels: Optional[list[str]] = None
+    rules: Optional[list[dict]] = None
     notes: Optional[str] = None
     archived: Optional[bool] = None
 
@@ -188,6 +190,8 @@ class ExperimentOut(ORM):
     profile_name: Optional[str] = None   # current name of the linked profile (follows renames)
     plan_snapshot: Optional[dict] = None
     prepared_at: Optional[datetime] = None
+    rules: Optional[list[dict]] = None
+    rule_state: Optional[dict] = None
     copy: Optional[dict] = None   # result of the copy saved at End of experiment (path or error)
 
 

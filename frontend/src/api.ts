@@ -7,6 +7,7 @@ export type LoopControlState = { mode: string | null; pid: Record<string, number
 export type Status = "planned" | "preparing" | "fermenting" | "completed" | "aborted";
 
 export interface Experiment {
+  rules?: Rule[] | null; rule_state?: Record<string, RuleState> | null;
   id: number; code: string; name: string; planned_date: string | null; strain: string;
   medium_id: number | null; buffer_id: number | null; working_volume_ml: number | null;
   reactor_id: string; status: Status; profile_id: number | null;
@@ -55,8 +56,12 @@ export interface Snapshot {
     "antifoam_cumulative_ml" | "antifoam_pct" | "redox_mv", number>>;
 }
 
+/** 2.3.2: someone logged in on the controller's display or web UI: FM2's commands are blocked (readings go on). */
+export interface LockState { locked: boolean; locked_for_s: number | null; checking: boolean }
+
 export interface LiveReactor {
   reactor_id: string; name?: string; interval_s?: number; online: boolean; last_reading_age_s: number | null; error: string | null;
+  lock?: LockState | null;
   snapshot: Snapshot | null; ph_control: LoopControlState | null;
   temperature_control?: LoopControlState | null;
   experiment: { id: number; code: string; name: string; strain: string; status: Status; t_h: number; parallel_run: string | null; channels: Channel[] } | null;
@@ -79,7 +84,18 @@ export interface PlanCheck { reachable: boolean; message?: string; reactor_free?
   assignment_differences?: Record<string, string> }
 export type ExperimentDraft = { name: string; reactor_id: string; planned_date?: string | null; strain?: string;
   medium_id?: number | null; buffer_id?: number | null; working_volume_ml?: number | null; profile_id?: number | null; notes?: string;
-  channels?: Channel[]; plan_params?: PlanParams | null; buffer_volume_ml?: number | null };
+  channels?: Channel[]; plan_params?: PlanParams | null; buffer_volume_ml?: number | null; rules?: Rule[] | null };
+
+/** 2.3.2: rules run by FM2 during the fermentation (backend fm2/rules.py). */
+export type RuleTrigger =
+  | { type: "time"; start_h: number; every_min?: number | null; times?: number | null }
+  | { type: "threshold"; probe: "ph" | "temperature" | "do2" | "stirrer"; op: "above" | "below"; value: number; gap_min: number; times?: number | null }
+  | { type: "event"; event: string; every_min?: number | null; times?: number | null };
+export type RuleAction =
+  | { type: "dose"; pump: number; seconds: number; max_total_ml: number }
+  | { type: "setpoint"; channel: "temperature" | "ph" | "stirrer" | "do2"; value: number };
+export interface Rule { id?: string; name: string; enabled?: boolean; trigger: RuleTrigger; action: RuleAction }
+export interface RuleState { runs: number; last_h: number | null; total_ml: number; done: boolean; unmeasured_pulses?: number }
 
 export interface Readings { columns: string[]; rows: (number | null)[][] }
 export interface Measurement { id: number; variable_id: number; variable_name: string; sampled_at: string; t_h: number; value: number; unit: string; note: string; author: string; volume_taken_ml?: number | null }
@@ -106,7 +122,8 @@ export interface BaseDosing {
   total_ml: number | null; peak_rate_ml_min: number | null; t_peak_h: number | null; t_half_total_h: number | null;
   last_hour_rate_ml_min: number | null; n_doses: number | null; base_per_final_od: number | null;
 }
-export interface EstimatedEnd { t_end_h: number | null; t_notified_h: number | null; fraction: number; hold_h: number; window_h: number }
+export interface EstimatedEnd { t_end_h: number | null; t_notified_h: number | null; fraction: number; hold_h: number; window_h: number;
+  t_acid_h?: number | null; t_exp_h?: number | null; t_exp_end_h?: number | null }
 export interface LoopPerformance {
   loop: string; label: string; unit: string; tolerance: number; regulated: boolean; t_reached_h: number | null;
   regulated_h: number | null; loop_state_recorded: boolean; setpoint_mean: number | null; setpoint_changes: number;
@@ -123,7 +140,8 @@ export interface AnalysisResult {
   experiment: { id: number; code: string; reactor_id: string; channels: Channel[];
     partner: { id: number; code: string; reactor_id: string; status: Status; parallel_run: string } | null };
   summary: { recorded_h: number | null; final_od: number | null; max_afu: number | null; total_base_ml: number | null;
-    peak_base_rate_ml_min: number | null; out_of_limit_events: number; t_end_h?: number | null };
+    peak_base_rate_ml_min: number | null; out_of_limit_events: number; t_end_h?: number | null;
+    t_exp_h?: number | null; t_exp_end_h?: number | null };
   models: Record<string, string>;
   manual: Record<string, { unit: string; category: string; t: number[]; mean: number[]; sd: (number | null)[]; n: number[] }>;
   fits: Record<string, { params?: FitParams; curve?: { t: number[]; y: number[] }; error?: string; skipped?: boolean }>;
@@ -202,10 +220,35 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     try { detail = (await r.json()).detail ?? detail; } catch { /* not JSON */ }
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
+  // 204 No Content (DELETE and similar): nothing to parse
+  if (r.status === 204 || r.headers.get("content-length") === "0") return undefined as T;
   return r.json() as Promise<T>;
 }
 
+export interface AnalysisFile { name: string; title: string; what: string; libraries: string[]; references: string[];
+  lines: number; sha256: string; url: string }
+
+export interface UpdateInfo {
+  current: string; available: boolean; error: string | null; task_installed: boolean; blocked: string | null; can_update: boolean;
+  latest: { tag: string; version: string; name: string; notes: string; url: string; published: string | null } | null;
+  status: { state: string; ref?: string; by?: string; from?: string; to?: string; message?: string; rolled_back?: boolean; finished?: string } | null;
+}
+
+export interface PushDevice { id: string; label: string; user: string; alerts_only: boolean; added: string; last_error: string | null }
+
 export const api = {
+  manual: (lang: "it" | "en") => req<{ lang: string; markdown: string; url: string }>(`/manual?lang=${lang}`),
+  pushInfo: () => req<{ public_key: string; devices: PushDevice[] }>("/push"),
+  pushSubscribe: (subscription: PushSubscriptionJSON, label: string, alerts_only: boolean) =>
+    req<PushDevice>("/push/subscribe", { method: "POST", body: JSON.stringify({ subscription, label, alerts_only }) }),
+  pushUnsubscribe: (b: { id?: string; endpoint?: string }) => req<{ removed: boolean }>("/push/unsubscribe", { method: "POST", body: JSON.stringify(b) }),
+  pushTest: (id?: string) => req<{ sent: number; errors: string[] }>("/push/test", { method: "POST", body: JSON.stringify({ id }) }),
+  updateInfo: (check = false) => req<UpdateInfo>(`/system/update${check ? "?check=true" : ""}`),
+  updateNow: () => req<{ started: boolean; to: string }>("/system/update", { method: "POST" }),
+  health: () => req<{ status: string; version: string }>("/health"),
+  analysisCode: () => req<{ version: string; doi: string | null; scipy_citation: string; files: AnalysisFile[] }>("/analysis-code"),
+  analysisCodeFile: (name: string) => req<{ name: string; source: string }>(`/analysis-code/${name}`),
+  reactorLock: (rid: string, check = false) => req<LockState>(`/reactors/${rid}/lock${check ? "?check=true" : ""}`),
   live: () => req<LiveReactor[]>("/reactors/live"),
   experiments: (status?: string) => req<Experiment[]>(`/experiments${status ? `?status=${status}` : ""}`),
   experiment: (id: number) => req<Experiment>(`/experiments/${id}`),
@@ -287,6 +330,7 @@ export const api = {
   users: (archived = false) => req<UserInfo[]>(`/users${archived ? "?include_archived=true" : ""}`),
   me: () => req<{ user: UserInfo | null; role?: string; admins_exist?: boolean; client_local?: boolean }>("/auth/me"),
   firstAdmin: (id: number) => req<UserInfo>(`/users/${id}/first-admin`, { method: "POST" }),
+  deleteUser: (id: number) => req<{ deleted: number; records: number }>(`/users/${id}`, { method: "DELETE" }),
   setRole: (id: number, role: string) => req<UserInfo>(`/users/${id}/role`, { method: "PUT", body: JSON.stringify({ role }) }),
   login: (user_id: number, pin?: string) => req<{ user: UserInfo; token: string }>("/auth/login", { method: "POST", body: JSON.stringify({ user_id, pin }) }),
   createUser: (name: string, pin?: string) => req<{ user: UserInfo; token: string }>("/users", { method: "POST", body: JSON.stringify({ name, pin: pin || null }) }),
@@ -331,7 +375,8 @@ export interface Range { min: number; max: number; max_step: number }
 export interface AppSettings {
   remote: { allow_remote_setpoints: boolean; app_url?: string; ranges: Record<"ph" | "temperature" | "stirrer", Range> };
   alerts: { out_of_limits_after_min: number; rearm_min: number; ph_tolerance: number; temp_tolerance: number;
-    hold_min: number; silent_after_min: number; finished_fraction_pct: number; finished_hold_min: number };
+    hold_min: number; silent_after_min: number; finished_fraction_pct: number; finished_hold_min: number;
+    acid_drop_ph: number; exp_rise_ratio: number; exp_min_rate_ml_h: number; exp_end_drop_pct: number };
   notifications: { channel: "none" | "ntfy" | "telegram"; ntfy_server: string; ntfy_topic: string; ntfy_token: string;
     telegram_token: string; telegram_chat_id: string; rules: Record<string, boolean> };
   backup: { enabled: boolean; destination: string; every_h: number; keep: number; on_end_of_production: boolean; csv_per_experiment: boolean;

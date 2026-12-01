@@ -3,10 +3,83 @@
  * Reset counters and the setpoint/limit editor. On phones they open from the bottom (CSS).
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type Channel, type Snapshot } from "../api";
+import { api, type Channel, type LockState, type Snapshot } from "../api";
 import { usePolling } from "../hooks";
 import { LoopCards } from "./LoopCards";
 import { Icon } from "./ui";
+
+/** Opening a panel that sends commands: check at once whether a login on the controller's display blocks them. */
+export function useLockCheck(reactor: string | undefined) {
+  useEffect(() => { if (reactor) api.reactorLock(reactor, true).catch(() => undefined); }, [reactor]);
+}
+
+/** Banner while someone is logged in on the controller: FM2 reads, but cannot send commands. */
+export function LockNote({ lock, name }: { lock: LockState | null | undefined; name: string }) {
+  if (!lock?.locked) return null;
+  return (
+    <div className="banner warn lock-banner" role="status">
+      <Icon name="warn" color="#8a5a00" size={20} />
+      <span className="small"><b>Someone is logged in on {name}'s controller</b> (display or web UI). Log out there (View) to let FM2 send commands.
+        Readings and recording go on. {lock.checking ? "Checking…" : "FM2 checks again every minute."}</span>
+    </div>
+  );
+}
+
+/** Same banner for panels and dialogs, which only know the reactor: polls the lock state. */
+export function LockBanner({ reactor, name }: { reactor: string; name?: string }) {
+  const st = usePolling(() => api.reactorLock(reactor), 8000, [reactor]);
+  return <LockNote lock={st.data} name={name ?? reactor} />;
+}
+
+/** Round close button in the top-right corner of a dialog or sheet. */
+export function DialogX({ onClick, disabled = false }: { onClick: () => void; disabled?: boolean }) {
+  return <button className="btn icon text dialog-x" aria-label="Close" disabled={disabled} onClick={onClick}><Icon name="close" /></button>;
+}
+
+/**
+ * Phones: every dialog opens as a bottom sheet. Drag its top strip (the grab bar) down to close it,
+ * up to expand it. Installed once in the Shell; closing presses the sheet's own Close button, so the
+ * dialog's rules (e.g. busy) still apply.
+ */
+export function useSheetDrag() {
+  useEffect(() => {
+    let sheet: HTMLElement | null = null, y0 = 0, dy = 0;
+    const phone = () => window.matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)").matches;
+    const start = (e: TouchEvent) => {
+      if (!phone() || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const d = (e.target as HTMLElement).closest?.(".scrim > .dialog") as HTMLElement | null;
+      if (!d || t.clientY - d.getBoundingClientRect().top > 34) return;   // only the grab strip at the top
+      if ((e.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+      sheet = d; y0 = t.clientY; dy = 0; d.style.transition = "none";
+    };
+    const move = (e: TouchEvent) => {
+      if (!sheet) return;
+      e.preventDefault();                       // the sheet moves, the page and the sheet's content don't scroll
+      dy = e.touches[0].clientY - y0;
+      sheet.style.transform = dy > 0 ? `translateY(${dy}px)` : "";
+      if (dy < -40) sheet.classList.add("expanded");
+    };
+    const end = () => {
+      if (!sheet) return;
+      const d = sheet; sheet = null;
+      d.style.transition = "transform .18s ease"; d.style.transform = "";
+      if (dy > 90) {
+        const x = d.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
+        if (x && !x.disabled) x.click();
+        else d.parentElement?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      }
+    };
+    document.addEventListener("touchstart", start, { passive: true });
+    document.addEventListener("touchmove", move, { passive: false });
+    document.addEventListener("touchend", end);
+    document.addEventListener("touchcancel", end);
+    return () => {
+      document.removeEventListener("touchstart", start); document.removeEventListener("touchmove", move);
+      document.removeEventListener("touchend", end); document.removeEventListener("touchcancel", end);
+    };
+  }, []);
+}
 
 export function SidePanel({ title, sub, onClose, busy = false, children }:
   { title: ReactNode; sub?: ReactNode; onClose: () => void; busy?: boolean; children: ReactNode }) {
@@ -46,9 +119,11 @@ export function ControllerButton({ reactor, name, s, channels, phMode, onChanged
 }
 
 function ControllerDrawer({ reactor, name, s, onChanged, onClose }: { reactor: string; name: string; s: Snapshot | null; onChanged?: () => void; onClose: () => void }) {
+  useLockCheck(reactor);
   const cfg = usePolling(() => api.loopConfig(reactor), 30000, [reactor]);
   return (
     <SidePanel title={`Controller · ${name}`} onClose={onClose}>
+      <LockBanner reactor={reactor} name={name} />
       <LoopCards reactor={reactor} cfg={cfg.data} s={s} onChanged={onChanged} columns={false} />
     </SidePanel>
   );
@@ -71,6 +146,7 @@ export function ManualPumpsButton({ reactor, name, compact = false, trigger }:
 }
 
 function PumpsPanel({ reactor, name, onClose }: { reactor: string; name: string; onClose: () => void }) {
+  useLockCheck(reactor);
   const list = usePolling(() => api.pumps(reactor), 1000, [reactor]);
   const [held, setHeld] = useState<{ id: number; t0: number; ml0: number | null } | null>(null);
   const [msg, setMsg] = useState<{ kind: string; text: string } | null>(null);
@@ -112,6 +188,7 @@ function PumpsPanel({ reactor, name, onClose }: { reactor: string; name: string;
   const pumps = list.data?.pumps ?? [];
   return (
     <SidePanel title={`Manual pumps · ${name}`} onClose={() => { void stop(); onClose(); }}>
+      <LockBanner reactor={reactor} name={name} />
       <span className="kicker">Hold the button to run the pump</span>
       {list.data && !list.data.reachable && <div className="banner alert small">{list.data.message}</div>}
       {pumps.map((p) => {

@@ -25,7 +25,13 @@ export function Library() {
     <>
       <h1 className="display">Library</h1>
       <span className="muted small">Reusable items for planning and recording experiments. Items already used by an experiment can be archived (hidden from new plans) but not deleted.</span>
-      <div className="segmented lib-tabs" role="tablist" aria-label="Library sections">
+      <label className="field only-phone filter-select">
+        <span className="sr-only">Library section</span>
+        <select value={tab} onChange={(e) => setQ({ tab: e.target.value })}>
+          {TABS.map((t) => <option key={t.k} value={t.k}>{t.label}</option>)}
+        </select>
+      </label>
+      <div className="segmented lib-tabs only-wide" role="tablist" aria-label="Library sections">
         {TABS.map((t) => (
           <button key={t.k} role="tab" aria-selected={tab === t.k} className={tab === t.k ? "on" : ""} onClick={() => setQ({ tab: t.k })}>{t.label}</button>
         ))}

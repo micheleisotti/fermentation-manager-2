@@ -6,6 +6,7 @@ import { usePolling } from "../hooks";
 import { Icon } from "./ui";
 import { UserButton, useCan } from "./UserGate";
 import { ConnectionBanner } from "./ConnectionBanner";
+import { SidePanel, useSheetDrag } from "./SidePanels";
 import wordmark from "../assets/wordmark.svg";
 import wordmarkLight from "../assets/wordmark-light.svg";
 import wmF from "../assets/wm-fermentation.svg";
@@ -76,22 +77,11 @@ function useNotifications() {
 }
 
 function NotificationPanel({ list, seen, onClose, onRead }: { list: EventItem[]; seen: string; onClose: () => void; onRead: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    const t = window.setTimeout(() => document.addEventListener("mousedown", close), 0);
-    document.addEventListener("keydown", esc);
-    return () => { window.clearTimeout(t); document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
-  }, [onClose]);
+  // Same panel as the others: from the right on wide screens, a bottom sheet on phones (close button, grab bar, tap outside)
   return (
-    <div className="notif-panel" ref={ref} role="dialog" aria-label="Notifications">
-      <div className="row between" style={{ padding: "12px 16px 8px" }}>
-        <h3>Notifications</h3>
-        <button className="btn text small" onClick={onRead}>Mark all read</button>
-      </div>
-      {list.length === 0 ? <div className="small muted" style={{ padding: "8px 16px 16px" }}>No notifications.</div> : (
-        <div className="notif-list">
+    <SidePanel title="Notifications" sub={list.length ? <button className="btn text small" style={{ padding: 0, height: 28 }} onClick={onRead}>Mark all read</button> : undefined} onClose={onClose}>
+      {list.length === 0 ? <div className="small muted">No notifications.</div> : (
+        <div className="notif-list" style={{ margin: "0 -18px" }}>
           {[...list.filter((e) => e.severity === "alert" && e.at > seen), ...list.filter((e) => !(e.severity === "alert" && e.at > seen)).slice(0, 6)]
             .sort((a, b) => b.at.localeCompare(a.at)).map((e) => (
             <Link key={e.id} className={`notif ${e.severity} ${e.at > seen && e.severity === "alert" ? "unread" : ""}`}
@@ -104,10 +94,10 @@ function NotificationPanel({ list, seen, onClose, onRead }: { list: EventItem[];
               </span>
             </Link>
           ))}
-          <span className="xs muted" style={{ padding: "10px 16px" }}>Older notifications are in the Events of each fermentation and controller.</span>
+          <span className="xs muted" style={{ padding: "10px 18px" }}>Older notifications are in the Events of each fermentation and controller.</span>
         </div>
       )}
-    </div>
+    </SidePanel>
   );
 }
 
@@ -201,6 +191,10 @@ function ServerStatus() {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
+  useSheetDrag();
+  const canAdmin = useCan()("admin");
+  const upd = usePolling(() => (canAdmin ? api.updateInfo() : Promise.resolve(null)), 3_600_000, [canAdmin]);
+  const updateDot = !!upd.data?.available;
   const loc = useLocation();
   const hideTop = /^\/experiments\/\d+/.test(loc.pathname);   // the phone fermentation page has its own header
   const live = usePolling(api.live, 10000);
@@ -219,7 +213,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <nav className="side-nav">
           {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => (isActive ? "active" : "")}>
-              <Icon name={n.icon} size={20} />{n.label}
+              <Icon name={n.icon} size={20} />{n.label}{n.to === "/settings" && updateDot && <span className="nav-dot" title="New version available" />}
             </NavLink>
           ))}
         </nav>
@@ -236,7 +230,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <NewMenu wide={false} />
         {NAV.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => (isActive ? "active" : "")}>
-            <span className="ind"><Icon name={n.icon} /></span>{n.label}
+            <span className="ind"><Icon name={n.icon} />{n.to === "/settings" && updateDot && <span className="nav-dot" />}</span>{n.label}
           </NavLink>
         ))}
         <div className="rail-bell"><BellButton n={notif.unread} onClick={openPanel} label={false} /></div>

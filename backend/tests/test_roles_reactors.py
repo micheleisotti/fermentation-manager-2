@@ -111,3 +111,42 @@ def test_idle_history_kept_three_hours(env):
     assert h["window_h"] == 3 and 170 <= len(h["points"]) <= 181
     assert h["points"][-1]["ph"] is not None
     assert c.get("/api/experiments").json() == [] or True
+
+
+def test_admin_deletes_user_and_records_show_deleted(env):
+    c, _, _ = env
+    anna, h_anna = _user(c, "Anna", "1234")
+    bob, h_bob = _user(c, "Bob", "5678")
+    c.post(f"/api/users/{anna['id']}/first-admin", headers=h_anna)
+    e = c.post("/api/experiments", json={"name": "run by Bob", "reactor_id": "R1"}, headers=h_bob).json()
+    assert e["author"] == "Bob"
+    assert c.delete(f"/api/users/{bob['id']}", headers=h_bob).status_code == 403        # operator
+    assert c.delete(f"/api/users/{anna['id']}", headers=h_anna).status_code == 409      # yourself
+    guest = next(u for u in c.get("/api/users").json() if u["guest"])
+    assert c.delete(f"/api/users/{guest['id']}", headers=h_anna).status_code == 422
+    r = c.delete(f"/api/users/{bob['id']}", headers=h_anna).json()
+    assert r["deleted"] == bob["id"] and r["records"] >= 1
+    assert "Bob" not in [u["name"] for u in c.get("/api/users?include_archived=true").json()]
+    assert c.get(f"/api/experiments/{e['id']}").json()["author"] == "deleted by admin"
+    assert c.get("/api/auth/me", headers=h_bob).json()["user"] is None
+
+
+def test_display_login_blocks_commands_and_is_reported(env):
+    import time as _t
+    c, clock, app = env
+    drv = app.state.acq.drivers["R1"]
+    assert c.get("/api/reactors/R1/lock").json()["locked"] is False
+    drv.display_login = True
+    r = c.post("/api/reactors/R1/setpoints", json={"parameter": "temperature", "value": 31})
+    assert "logged in" in r.text                     # reported (as a failed command)
+    lock = c.get("/api/reactors/R1/lock").json()
+    assert lock["locked"] is True
+    assert c.get("/api/reactors/live").json()[0]["lock"]["locked"] is True
+    drv.display_login = False
+    drv.lock_checked_at = None                       # next look re-checks (in the background)
+    c.get("/api/reactors/R1/lock?check=true")
+    for _ in range(50):
+        if not c.get("/api/reactors/R1/lock").json()["locked"]:
+            break
+        _t.sleep(0.05)
+    assert c.get("/api/reactors/R1/lock").json()["locked"] is False

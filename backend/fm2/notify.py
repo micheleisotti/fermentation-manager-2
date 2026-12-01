@@ -64,9 +64,10 @@ def send(cfg: dict, title: str, message: str, severity: str = "info",
 class Notifier:
     """Callable used by Acquisition: notifier(event_row)."""
 
-    def __init__(self, settings: AppSettings, sender: Callable[..., None] = send):
+    def __init__(self, settings: AppSettings, sender: Callable[..., None] = send, push=None):
         self.settings = settings
         self._send = sender
+        self.push = push              # webpush.PushStore (2.3.2): the app on phones and desktops
         self._q: queue.Queue = queue.Queue(maxsize=200)
         self._t = threading.Thread(target=self._run, name="fm2-notify", daemon=True)
         self._t.start()
@@ -74,20 +75,31 @@ class Notifier:
 
     def __call__(self, ev) -> None:
         cfg = self.settings.get("notifications")
-        if cfg["channel"] == "none":
-            return
         rule = rule_of(ev.kind, ev.message)
         if rule is None or not cfg["rules"].get(rule, True):
             return
         title = {"alert": "⚠ FM2 alert", "good": "✓ FM2", "info": "FM2"}.get(ev.severity, "FM2")
+        title = f"{title} · {ev.reactor_id}" if ev.reactor_id and ev.reactor_id != "-" else title
+        url = f"/experiments/{ev.experiment_id}" if getattr(ev, "experiment_id", None) else (
+            f"/reactors/{ev.reactor_id}" if ev.reactor_id and ev.reactor_id != "-" else "/")
         try:
-            self._q.put_nowait((cfg, f"{title} · {ev.reactor_id}", ev.message, ev.severity))
+            if cfg["channel"] != "none":
+                self._q.put_nowait((cfg, title, ev.message, ev.severity))
+            if self.push is not None and self.push.all():
+                self._q.put_nowait(("push", title, ev.message, ev.severity, url))
         except queue.Full:
             log.warning("notification queue full: dropped %s", ev.message)
 
     def _run(self) -> None:
         while True:
-            cfg, title, msg, sev = self._q.get()
+            item = self._q.get()
+            if item[0] == "push":
+                _, title, msg, sev, url = item
+                sent, errors = self.push.send(title, msg, sev, url)
+                for e in errors:
+                    log.warning("push: %s", e)
+                continue
+            cfg, title, msg, sev = item
             for attempt in (1, 2):
                 try:
                     self._send(cfg, title, msg, sev)

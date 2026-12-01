@@ -201,3 +201,82 @@ def estimate_end(t_h, cum_ml, fraction: float = 0.10, hold_h: float = 0.5, windo
             return out
         i = j + 1
     return out
+
+
+@dataclass
+class Phases:
+    """Growth phases read from pH and buffer dosing (2.3.2). Times in h from the start; None = not found."""
+    t_acid_h: Optional[float]       # pH has dropped by `acid_drop` from its starting value
+    t_exp_h: Optional[float]        # exponential phase: the base rate keeps rising (start of the rising window)
+    t_exp_found_h: Optional[float]  # when the rule could tell (the notification time)
+    t_exp_end_h: Optional[float]    # end of the exponential phase: time of the peak base rate, once it has clearly passed
+    t_exp_end_found_h: Optional[float]
+
+
+@dataclass(frozen=True)
+class PhaseParams:
+    acid_drop: float = 0.25          # pH units below the starting pH
+    rise_ratio: float = 1.3          # base rate over the last 30 min ≥ ratio × the 30 min before ...
+    min_rate_ml_h: float = 0.5       # ... and above this rate (below it, single doses are noise)
+    peak_drop: float = 0.20          # end of exponential: rate below (1 − drop) × peak ...
+    peak_hold_h: float = 1 / 3       # ... for this long
+    window_h: float = 0.5
+    step_h: float = 0.25             # the rule is checked every 15 min (two consecutive checks must agree)
+
+
+def detect_phases(t_h, cum_ml, t_ph=None, ph=None, p: PhaseParams = PhaseParams()) -> Phases:
+    """
+    Same rule online (alerts) and on recorded data (analysis). Base dosing reflects acid production: in a
+    pH-controlled run of lactic acid bacteria it follows growth. Exponential phase = the rate over the
+    last 30 min is ≥ `rise_ratio` × the 30 min before at two consecutive 15-min checks, above
+    `min_rate_ml_h`; its end = the rate stays below (1 − `peak_drop`) × its peak for `peak_hold_h`.
+    """
+    out = Phases(None, None, None, None, None)
+    # acidification: pH below the starting pH (median of the first 10 min) by acid_drop
+    if t_ph is not None and ph is not None:
+        tp, v = np.asarray(t_ph, float), np.asarray(ph, float)
+        m = np.isfinite(tp) & np.isfinite(v) & (tp >= 0)
+        tp, v = tp[m], v[m]
+        if len(tp) >= 3:
+            o = np.argsort(tp)
+            tp, v = tp[o], v[o]
+            first = v[tp <= tp[0] + 1 / 6]
+            ph0 = float(np.median(first)) if len(first) else float(v[0])
+            hit = np.nonzero(v <= ph0 - p.acid_drop)[0]
+            if len(hit):
+                out.t_acid_h = float(tp[hit[0]])
+    t = np.asarray(t_h, float)
+    c = np.asarray(cum_ml, float)
+    m = np.isfinite(t) & np.isfinite(c) & (t >= 0)
+    t, c = t[m], c[m]
+    if len(t) < 3 or t[-1] - t[0] < 2 * p.window_h + p.step_h:
+        return out
+    o = np.argsort(t)
+    t, c = t[o], np.maximum.accumulate(stitch_counter(c[o]))
+    grid = np.arange(t[0] + 2 * p.window_h, t[-1] + 1e-9, p.step_h)
+    cg = lambda x: np.interp(x, t, c)
+    rate = (cg(grid) - cg(grid - p.window_h)) / p.window_h            # mL/h, last 30 min
+    prev = (cg(grid - p.window_h) - cg(grid - 2 * p.window_h)) / p.window_h
+    rising = (rate >= p.min_rate_ml_h) & (rate >= p.rise_ratio * np.maximum(prev, 1e-9))
+    i_exp = None
+    for i in range(1, len(grid)):
+        if rising[i] and rising[i - 1]:
+            i_exp = i
+            break
+    if i_exp is None:
+        return out
+    out.t_exp_found_h = float(grid[i_exp])
+    out.t_exp_h = float(grid[i_exp - 1] - p.window_h)                  # the rise began with that window
+    peak, i_peak, low_since = -1.0, i_exp, None
+    for i in range(i_exp, len(grid)):
+        if rate[i] > peak:
+            peak, i_peak, low_since = float(rate[i]), i, None
+        elif rate[i] < (1 - p.peak_drop) * peak:
+            low_since = grid[i] if low_since is None else low_since
+            if grid[i] - low_since >= p.peak_hold_h:
+                out.t_exp_end_h = float(grid[i_peak] - p.window_h / 2)   # centre of the peak window
+                out.t_exp_end_found_h = float(grid[i])
+                break
+        else:
+            low_since = None
+    return out

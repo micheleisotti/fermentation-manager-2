@@ -2,7 +2,7 @@
 // Caches the INTERFACE only (index.html, scripts, styles, fonts, icons), so the app opens even when
 // the lab PC cannot be reached and then shows "Lab PC not reachable". Live data (/api) is never
 // cached: it always comes from the network, or the request fails and the app says so.
-const CACHE = "fm2-shell-v2.3.1";
+const CACHE = "fm2-shell-v2.3.2";
 const SHELL = ["/", "/index.html", "/manifest.json", "/icon-192.png", "/icon-512.png", "/favicon.png"];
 
 self.addEventListener("install", (e) => {
@@ -35,4 +35,23 @@ self.addEventListener("fetch", (e) => {
     if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => undefined); }
     return r;
   })));
+});
+
+// Web push (2.3.2): the lab PC sends alerts through the browser's push service; shown even with the app closed.
+self.addEventListener("push", (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: "FM2", body: e.data ? e.data.text() : "" }; }
+  e.waitUntil(self.registration.showNotification(d.title || "FM2", {
+    body: d.body || "", tag: d.tag || "fm2", renotify: true, icon: "/icon-192.png", badge: "/favicon.png",
+    requireInteraction: d.severity === "alert", data: { url: d.url || "/" },
+  }));
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || "/";
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+    for (const c of list) { if ("focus" in c) { c.navigate(url).catch(() => undefined); return c.focus(); } }
+    return self.clients.openWindow(url);
+  }));
 });

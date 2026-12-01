@@ -715,3 +715,61 @@ html, body { overscroll-behavior-y: none; overflow-x: clip; }
 .live-dot, .run-chip.ok .dot { animation: fm2-pulse 1.6s ease-in-out infinite; }
 @keyframes fm2-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
 @media (prefers-reduced-motion: reduce) { .live-dot, .run-chip.ok .dot { animation: none; } }
+
+/* ---- 2.3.2: sheets with a working grab bar, darker backdrop, close button everywhere ---- */
+.dialog { position: relative; }
+.dialog-x { position: absolute; top: 12px; right: 12px; z-index: 2; }
+.dialog:has(> .dialog-x) > h2:first-of-type { padding-right: 44px; }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .scrim, .scrim.side { background: rgba(20, 24, 45, .55); }
+  .scrim > .dialog::before, .scrim.side > .dialog::before { width: 44px; height: 5px; margin-left: -22px; top: 9px; background: #b9bcc6; }
+  .scrim > .dialog.expanded, .scrim.side > .dialog.expanded { max-height: 96vh; }
+  .dialog-x { top: 16px; right: 14px; }
+}
+.only-phone { display: none !important; }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .only-phone { display: flex !important; }
+  .only-wide { display: none !important; }
+  .filter-select { width: 100%; }
+  .filter-select select { height: 44px; border-radius: 22px; padding: 0 16px; font-weight: 600; background: var(--surface); }
+}
+/* 2.3.2: Settings as a list of sections that open on tap (desktop and phone) */
+.set-sec { padding: 0 !important; gap: 0 !important; }
+.set-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 18px 24px; border: 0;
+  background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; border-radius: inherit; }
+.set-sec-head h2 { font-size: 18px; font-weight: 500; margin: 0; }
+.set-sec-head:hover { background: var(--surface-dim); }
+.set-chev { transition: transform .15s ease; flex: 0 0 auto; color: var(--ink-soft); }
+.set-chev { display: flex; }
+.set-sec.open .set-chev { transform: rotate(180deg); }
+.set-sec-body { padding: 0 24px 24px; }
+@media (max-width: 760px) { .set-sec-head { padding: 16px 18px; } .set-sec-body { padding: 0 18px 18px; } .set-sec-head h2 { font-size: 16px; } }
+/* 2.3.2: planning sequence */
+.plan-seq { list-style: none; counter-reset: seq; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.plan-seq li { counter-increment: seq; display: grid; grid-template-columns: 28px 1fr; column-gap: 10px; align-items: center; color: var(--ink-soft); }
+.plan-seq li::before { content: counter(seq); grid-row: span 2; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center;
+  justify-content: center; font-size: 13px; font-weight: 700; background: var(--surface-container); color: var(--ink-soft); }
+.plan-seq li.next { color: var(--ink); }
+.plan-seq li.next::before { background: var(--primary); color: var(--on-primary); }
+.plan-seq li.done::before { content: "✓"; background: var(--data-green-dark, #1f6e5a); color: #fff; }
+.plan-seq li b { font-size: 14px; }
+.code-file { padding: 12px 0; border-bottom: 1px solid var(--divider); }
+.code-view { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px; line-height: 1.5; white-space: pre; overflow: auto;
+  background: var(--surface-container); border-radius: 12px; padding: 12px 14px; margin: 0; max-height: none; }
+.scrim.side > .dialog:has(.code-view) { width: min(820px, 100vw) !important; }
+.release-notes { white-space: pre-wrap; font: inherit; font-size: 12.5px; margin: 0; max-height: 220px; overflow: auto; }
+.nav-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--data-green-dark, #1f6e5a); margin-left: 6px; display: inline-block; }
+.rail .ind { position: relative; }
+.rail .ind .nav-dot { position: absolute; top: 2px; right: 10px; margin: 0; }
+.push-box { background: var(--surface-container); box-shadow: none; padding: 14px 16px; }
+.push-help span { line-height: 1.45; }
+.rule-card { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--surface-container); flex-wrap: wrap; }
+/* 2.3.2: manual */
+.md { display: flex; flex-direction: column; gap: 10px; line-height: 1.55; font-size: 14px; max-width: 820px; }
+.md .md-h1 { font-size: 22px; margin: 6px 0 0; }
+.md .md-h2 { font-size: 18px; margin: 14px 0 0; }
+.md .md-h3 { font-size: 15.5px; margin: 8px 0 0; }
+.md p, .md ul, .md ol { margin: 0; }
+.md ul, .md ol { padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+.md code { background: var(--surface-container); padding: 1px 5px; border-radius: 6px; font-size: 12.5px; }
+.md .md-table td, .md .md-table th { vertical-align: top; white-space: normal; }

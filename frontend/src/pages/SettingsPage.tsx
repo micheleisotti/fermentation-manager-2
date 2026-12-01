@@ -9,21 +9,11 @@ import { AppQr } from "../components/AppQr";
 import { CHANGELOG } from "../changelog";
 import { THIRD_PARTY } from "../thirdParty";
 import { getTheme, setTheme, type Theme } from "../theme";
+import { SidePanel } from "../components/SidePanels";
+import { Markdown } from "../components/Markdown";
 
 // Order (13 Nov 2026): loop control right after the bioreactors; notifications and remote access together
 // (both are about reaching the lab from outside); appearance last before the credits.
-const SECTIONS = [
-  { id: "users", label: "Users" },
-  { id: "bioreactors", label: "Bioreactors & probes" },
-  { id: "loops", label: "Loop control" },
-  { id: "alerts", label: "Notifications" },
-  { id: "remote", label: "Remote access" },
-  { id: "backup", label: "Data and backup" },
-  { id: "appearance", label: "Appearance" },
-  { id: "manual", label: "Manual" },
-  { id: "cite", label: "How to cite" },
-  { id: "credits", label: "Credits and license" },
-];
 
 function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
@@ -33,14 +23,24 @@ function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
   );
 }
 
+/** A settings section: closed by default, opens on tap; #id in the address opens it (links from elsewhere). */
 function Section({ id, title, sub, children }: { id: string; title: string; sub?: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(() => window.location.hash === `#${id}`);
+  useEffect(() => {
+    const f = () => { if (window.location.hash === `#${id}`) { setOpen(true); document.getElementById(id)?.scrollIntoView({ block: "start" }); } };
+    window.addEventListener("hashchange", f);
+    return () => window.removeEventListener("hashchange", f);
+  }, [id]);
   return (
-    <section id={id} className="card" aria-labelledby={`h-${id}`} style={{ padding: 24, gap: 16, scrollMarginTop: 16 }}>
-      <div className="stack" style={{ gap: 2 }}>
-        <h2 id={`h-${id}`} style={{ fontSize: 20, fontWeight: 500, margin: 0 }}>{title}</h2>
-        {sub && <span className="small muted">{sub}</span>}
-      </div>
-      {children}
+    <section id={id} className={`card set-sec ${open ? "open" : ""}`} aria-labelledby={`h-${id}`} style={{ scrollMarginTop: 16 }}>
+      <button className="set-sec-head" aria-expanded={open} aria-controls={`b-${id}`} onClick={() => setOpen(!open)}>
+        <span className="stack" style={{ gap: 2, minWidth: 0 }}>
+          <h2 id={`h-${id}`}>{title}</h2>
+          {sub && open && <span className="small muted">{sub}</span>}
+        </span>
+        <span className="set-chev"><Icon name="chevron" size={20} /></span>
+      </button>
+      {open && <div className="stack set-sec-body" id={`b-${id}`} style={{ gap: 16 }}>{children}</div>}
     </section>
   );
 }
@@ -193,7 +193,13 @@ function UsersSection() {
               <td>{u.archived ? "archived" : "active"}</td>
               <td className="num">{!u.guest && (!u.has_pin || u.id === me.id) && u.id !== me.id && (
                 <button className="btn text" onClick={() => run(async () => { await api.updateUser(u.id, { archived: !u.archived }); })}>
-                  {u.archived ? "Restore" : "Archive"}</button>)}</td>
+                  {u.archived ? "Restore" : "Archive"}</button>)}
+                {!u.guest && u.id !== me.id && ctx.adminsExist && ctx.role === "admin" && (
+                  <button className="btn text" style={{ color: "#b30020" }} onClick={() => run(async () => {
+                    if (!window.confirm(`Delete ${u.name}? This cannot be undone. Experiments, profiles and other records they wrote stay, with the author shown as "deleted by admin".`)) return;
+                    const r = await api.deleteUser(u.id);
+                    return `${u.name} deleted${r.records ? `: ${r.records} record${r.records === 1 ? "" : "s"} now show "deleted by admin"` : ""}.`;
+                  })}>Delete</button>)}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -277,6 +283,8 @@ export function SettingsPage() {
     { k: "external", t: "Setpoint changed on the controller", d: "A change not made from this software" },
     { k: "loops", t: "Control loop switched at the controller", d: "A loop of a channel in use switched off (alert) or on, not by this software" },
     { k: "finished", t: "Fermentation probably finished", d: `Base rate below ${a.finished_fraction_pct} % of its peak for ${a.finished_hold_min} min` },
+    { k: "phases", t: "Growth phases detected", d: `Acidification (pH ${a.acid_drop_ph ?? 0.25} below the start), exponential phase (base rate rising ×${a.exp_rise_ratio ?? 1.3} in 30 min, above ${a.exp_min_rate_ml_h ?? 0.5} mL/h) and its end (rate ${a.exp_end_drop_pct ?? 20} % below the peak for 20 min)` },
+    { k: "rules", t: "Rules", d: "A rule acted (dose, setpoint), was refused (e.g. setpoint outside the process limits) or failed" },
   ];
   const ALERT_FIELDS: { k: keyof typeof a; label: string; unit: string }[] = [
     { k: "out_of_limits_after_min", label: "Out of limits for", unit: "min" },
@@ -287,16 +295,17 @@ export function SettingsPage() {
     { k: "silent_after_min", label: "Controller silent after", unit: "min" },
     { k: "finished_fraction_pct", label: "Finished: base rate below", unit: "% of peak" },
     { k: "finished_hold_min", label: "Finished: for", unit: "min" },
+    { k: "acid_drop_ph", label: "Acidification: pH below the start by", unit: "pH" },
+    { k: "exp_rise_ratio", label: "Exponential: rate rising by", unit: "× in 30 min" },
+    { k: "exp_min_rate_ml_h", label: "Exponential: rate at least", unit: "mL/h" },
+    { k: "exp_end_drop_pct", label: "End of exponential: rate below peak by", unit: "%" },
   ];
 
   return (
     <>
       <h1 className="display">Settings</h1>
       <div className="row" style={{ gap: 24, alignItems: "flex-start", flexWrap: "wrap" }}>
-        <nav aria-label="Settings sections" className="settings-nav">
-          {SECTIONS.map((x) => <a key={x.id} href={`#${x.id}`}>{x.label}</a>)}
-        </nav>
-        <div className="stack" style={{ flex: "999 1 640px", minWidth: 0, gap: 24 }}>
+        <div className="stack settings-list" style={{ flex: "1 1 640px", minWidth: 0, maxWidth: 920, gap: 10 }}>
 
           <UsersSection />
 
@@ -338,7 +347,8 @@ export function SettingsPage() {
             </fieldset>
           </Section>
 
-          <Section id="alerts" title="Notifications" sub="Every event is always stored and shown in the app; here you choose which ones are also sent to your phone.">
+          <Section id="alerts" title="Notifications" sub="Every event is always stored and shown in the app; here you choose which ones are also sent to your phone or computer.">
+            <PushThisDevice />
             <div className="stack" style={{ gap: 6 }}>
               <span className="xs muted" id="ch-label">Channel</span>
               <div className="segmented" role="radiogroup" aria-labelledby="ch-label" style={{ height: 40, maxWidth: 560 }}>
@@ -346,7 +356,6 @@ export function SettingsPage() {
                   <button key={k} role="radio" aria-checked={n.channel === k} className={n.channel === k ? "on" : ""} style={{ flex: "1 1 0" }}
                     onClick={() => notif.edit((x) => { x.channel = k; })}>{label}</button>
                 ))}
-                <button role="radio" aria-checked={false} disabled style={{ flex: "1 1 0", opacity: 0.5 }} title="Needs HTTPS on the private network: later">App push · later</button>
               </div>
             </div>
             {n.channel === "ntfy" && (
@@ -499,12 +508,16 @@ export function SettingsPage() {
               Restore from a backup is done with the service stopped (procedure in the docs).</span>
           </Section>
 
+          <Section id="updates" title="Updates" sub="FM2 checks GitHub for new releases. Nothing is installed until an administrator presses Update now.">
+            <UpdatesSection />
+          </Section>
+
           <Section id="appearance" title="Appearance" sub="Saved on this device only: each phone or PC keeps its own choice.">
             <AppearancePicker />
           </Section>
 
-          <Section id="manual" title="Manual" sub="User manual of Fermentation Manager 2.">
-            <div className="banner small" role="note" style={{ background: "var(--surface-container)" }}>The manual is being written and will appear here, searchable, in a later version.</div>
+          <Section id="manual" title="Manual" sub="User manual of Fermentation Manager 2, in Italian and English.">
+            <ManualView />
           </Section>
 
           <Section id="cite" title="How to cite"
@@ -523,6 +536,11 @@ export function SettingsPage() {
                 </span>
               </>
             ) : <span className="muted small">Loading…</span>}
+          </Section>
+
+          <Section id="analysis-code" title="Analysis code"
+            sub="The scripts that compute every result shown in Analysis, as installed on this PC. Open one to read it; the link points to the same file in the archived release.">
+            <AnalysisCode />
           </Section>
 
           <Section id="credits" title="Credits and license">
@@ -654,11 +672,15 @@ function BioreactorsSection({ sampling }: { sampling?: number }) {
                   catch (x) { setTest({ ...test, [b.id]: `✗ ${(x as Error).message}` }); }
                 }}>Test connection</button>
                 {b.address && b.driver === "ez2control" && <a className="btn text" href={`http://${b.address}`} target="_blank" rel="noreferrer">Controller web UI</a>}
-                {b.experiments === 0 && <button className="btn text" style={{ color: "#b30020" }} onClick={async () => {
-                  if (!window.confirm(`Remove ${b.name}? It has no experiments.`)) return;
-                  try { await api.deleteBioreactor(b.id); list.refresh(); } catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); }
-                }}>Remove</button>}
+                {admin && <button className="btn text" style={{ color: b.experiments === 0 ? "#b30020" : undefined }} disabled={b.experiments > 0}
+                  title={b.experiments > 0 ? `Used by ${b.experiments} experiment${b.experiments === 1 ? "" : "s"}: disable it instead` : undefined}
+                  onClick={async () => {
+                    if (!window.confirm(`Remove ${b.name}? It has no experiments.`)) return;
+                    try { await api.deleteBioreactor(b.id); list.refresh(); setMsg({ kind: "good", text: `${b.name} removed.` }); }
+                    catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); }
+                  }}>Remove</button>}
               </div>
+              {admin && b.experiments > 0 && <span className="xs muted">Cannot be removed: used by {b.experiments} experiment{b.experiments === 1 ? "" : "s"}. Untick Enabled to stop reading it.</span>}
             </fieldset>
           );
         })}
@@ -671,5 +693,230 @@ function BioreactorsSection({ sampling }: { sampling?: number }) {
         Actuator assignments, calibration and interlocks stay on the controller's display.{sampling ? ` Default reading interval: ${sampling} s.` : ""}</span>
       {msg && <div className={`banner ${msg.kind} small`} role="status">{msg.text}</div>}
     </Section>
+  );
+}
+
+
+/** Settings › Analysis code (2.3.2): what each script does, its libraries and references, and the code itself. */
+function AnalysisCode() {
+  const info = usePolling(() => api.analysisCode(), 3_600_000, []);
+  const [open, setOpen] = useState<string | null>(null);
+  const [src, setSrc] = useState<string | null>(null);
+  const show = async (name: string) => { setOpen(name); setSrc(null); try { setSrc((await api.analysisCodeFile(name)).source); } catch (x) { setSrc(`Could not load: ${(x as Error).message}`); } };
+  if (!info.data) return <span className="muted small">Loading…</span>;
+  return (
+    <>
+      <div className="stack" style={{ gap: 0 }}>
+        {info.data.files.map((f) => (
+          <div key={f.name} className="stack code-file" style={{ gap: 4 }}>
+            <span className="row" style={{ gap: 8, justifyContent: "space-between" }}>
+              <span><b>{f.title}</b> <span className="mono xs muted">{f.name} · {f.lines} lines · {f.sha256}</span></span>
+              <span className="row" style={{ gap: 4 }}>
+                <button className="btn text small" onClick={() => show(f.name)}>Read</button>
+                <a className="btn text small" href={f.url} target="_blank" rel="noreferrer">Release file</a>
+              </span>
+            </span>
+            <span className="small">{f.what}</span>
+            <span className="xs muted">Libraries: {f.libraries.join(", ")}</span>
+            {f.references.length > 0 && <span className="xs muted">References: {f.references.join("; ")}</span>}
+          </div>
+        ))}
+      </div>
+      <span className="xs muted">Version {info.data.version}{info.data.doi ? <> · DOI <a className="mono" href={`https://doi.org/${info.data.doi}`} target="_blank" rel="noreferrer">{info.data.doi}</a></> : ""}.
+        When citing results, cite FM2 (How to cite), the models and tests listed above and SciPy: {info.data.scipy_citation}.
+        The "Release file" link works once this version has been released on GitHub.</span>
+      {open && (
+        <SidePanel title={open} sub={`FM2 v${info.data.version} · read-only`} onClose={() => setOpen(null)}>
+          {src == null ? <span className="muted small">Loading…</span> : <pre className="code-view">{src}</pre>}
+        </SidePanel>
+      )}
+    </>
+  );
+}
+
+
+/** Settings › Updates (2.3.2): new release available? Update now (administrators), never during an experiment. */
+function UpdatesSection() {
+  const ctx = useUser();
+  const admin = !ctx || ctx.can("admin");
+  const info = usePolling(() => api.updateInfo(), 60_000, []);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ kind: string; text: string } | null>(null);
+  const u = info.data;
+  const updateNow = async () => {
+    if (!u?.latest || !window.confirm(`Update FM2 from ${u.current} to ${u.latest.version}? The service restarts: the app is unavailable for a minute or two.`)) return;
+    setBusy("Starting the update…"); setMsg(null);
+    try {
+      await api.updateNow();
+      setBusy("Updating: the app reloads by itself when the new version answers…");
+      const until = Date.now() + 15 * 60_000;
+      const poll = async () => {
+        try { const h = await api.health(); if (h.version !== u.current) { window.location.reload(); return; } } catch { /* restarting */ }
+        if (Date.now() < until) window.setTimeout(poll, 4000);
+        else { setBusy(null); setMsg({ kind: "alert", text: "No new version after 15 minutes: see the Updates section and the events." }); info.refresh(); }
+      };
+      window.setTimeout(poll, 8000);
+    } catch (x) { setBusy(null); setMsg({ kind: "alert", text: (x as Error).message }); }
+  };
+  if (!u) return <span className="muted small">{info.error ? `Could not check: ${info.error}` : "Checking…"}</span>;
+  const st = u.status;
+  return (
+    <>
+      <span className="row" style={{ gap: 12, alignItems: "baseline" }}>
+        <span>Installed <b className="mono">{u.current}</b></span>
+        <span>Latest release <b className="mono">{u.latest?.version ?? "—"}</b></span>
+        <button className="btn text small" onClick={async () => { setMsg(null); await api.updateInfo(true).catch(() => undefined); info.refresh(); }}>Check now</button>
+      </span>
+      {u.error && <span className="xs muted">{u.error}</span>}
+      {u.available && u.latest ? (
+        <div className="banner good stack" style={{ alignItems: "stretch", gap: 6 }}>
+          <span><b>{u.latest.name || u.latest.version} is available.</b> <a href={u.latest.url} target="_blank" rel="noreferrer">Release notes</a></span>
+          {u.latest.notes && <pre className="release-notes">{u.latest.notes}</pre>}
+        </div>
+      ) : !u.error && <span className="small muted">FM2 is up to date.</span>}
+      {u.blocked && u.available && <div className="banner warn small"><Icon name="warn" size={18} />{u.blocked}</div>}
+      {u.available && !u.task_installed && (
+        <span className="xs muted">Updating from the app is not set up on this PC yet. Once, as administrator on the lab PC:
+          <code className="mono"> powershell -ExecutionPolicy Bypass -File C:\FermentationManager\deploy\windows\install-update-task.ps1</code></span>)}
+      {admin ? (
+        <button className="btn filled" style={{ alignSelf: "flex-start" }} disabled={!u.can_update || !!busy} onClick={updateNow}>
+          {busy ? "Updating…" : u.available && u.latest ? `Update now to ${u.latest.version}` : "Update now"}</button>
+      ) : u.available && <span className="xs muted">Ask an administrator to update.</span>}
+      {busy && <div className="banner small"><Icon name="info" size={18} />{busy}</div>}
+      {msg && <div className={`banner ${msg.kind} small`}>{msg.text}</div>}
+      {st && st.state !== "running" && st.finished && (
+        <span className="xs muted">Last update: {new Date(st.finished).toLocaleString()} ·{" "}
+          {st.state === "done" ? `${st.from} → ${st.to}, by ${st.by}` : `to ${st.ref} failed (${st.message})${st.rolled_back ? ", back to the previous version" : ""}`}</span>)}
+      {st?.state === "running" && <span className="xs muted">An update is in progress (started by {st.by}).</span>}
+      <span className="xs muted">Updates are refused while an experiment is preparing or fermenting. If the new version does not start, FM2 goes back to the previous one by itself.</span>
+    </>
+  );
+}
+
+
+function b64ToBytes(b64: string): ArrayBuffer {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out.buffer;
+}
+
+function deviceGuess(): string {
+  const ua = navigator.userAgent;
+  const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iPhone" : /Windows/.test(ua) ? "Windows" : /Mac/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "Device";
+  const br = /Edg\//.test(ua) ? "Edge" : /Firefox/.test(ua) ? "Firefox" : /Chrome/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "";
+  return br ? `${os} · ${br}` : os;
+}
+
+/** Settings › Notifications › This device (2.3.2): push notifications to the app, with the steps for each system. */
+function PushThisDevice() {
+  const info = usePolling(() => api.pushInfo(), 60_000, []);
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad/.test(ua);
+  const standalone = window.matchMedia("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
+  const supported = window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const [sub, setSub] = useState<PushSubscription | null>(null);
+  const [perm, setPerm] = useState<string>(typeof Notification !== "undefined" ? Notification.permission : "unsupported");
+  const [label, setLabel] = useState(deviceGuess());
+  const [alertsOnly, setAlertsOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: string; text: string } | null>(null);
+  const [help, setHelp] = useState(false);
+  useEffect(() => {
+    if (!supported) return;
+    navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then(setSub).catch(() => undefined);
+  }, [supported]);
+  const enable = async () => {
+    if (!info.data) return;
+    setBusy(true); setMsg(null);
+    try {
+      const p = await Notification.requestPermission(); setPerm(p);
+      if (p !== "granted") { setHelp(true); throw new Error("Notifications are blocked for this site: allow them (see the steps below) and try again."); }
+      const reg = await navigator.serviceWorker.ready;
+      const s = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.data.public_key) });
+      await api.pushSubscribe(s.toJSON(), label.trim() || deviceGuess(), alertsOnly);
+      setSub(s); info.refresh();
+      setMsg({ kind: "good", text: "Notifications are on for this device. Send a test to check." });
+    } catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); }
+    finally { setBusy(false); }
+  };
+  const disable = async () => {
+    if (!sub) return;
+    setBusy(true);
+    try { await api.pushUnsubscribe({ endpoint: sub.endpoint }); await sub.unsubscribe(); setSub(null); info.refresh(); setMsg({ kind: "good", text: "Notifications are off for this device." }); }
+    catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="card push-box stack" style={{ gap: 10 }}>
+      <span className="row between" style={{ gap: 8 }}>
+        <b>App notifications on this device</b>
+        <span className={`run-chip ${sub ? "ok" : ""}`}><span className={`dot ${sub ? "ok" : "idle"}`} />{sub ? "On" : "Off"}</span>
+      </span>
+      {!supported ? (
+        <span className="small">{ios && !standalone
+          ? <>On iPhone, notifications work only in the app added to the Home screen: open FM2 in Safari, tap Share › <b>Add to Home Screen</b>, open it from its icon and come back here.</>
+          : !window.isSecureContext ? <>This page is not on HTTPS: open FM2 with its secure address (Settings › Remote access) or on the lab PC.</>
+          : <>This browser does not support app notifications: use Chrome, Edge, Firefox or Safari (iPhone: app on the Home screen).</>}</span>
+      ) : sub ? (
+        <span className="row" style={{ gap: 8 }}>
+          <button className="btn tonal" disabled={busy} onClick={async () => { try { await api.pushTest(); setMsg({ kind: "good", text: "Test sent: it should appear within a few seconds." }); } catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); } }}>Send a test</button>
+          <button className="btn text" disabled={busy} onClick={disable}>Turn off on this device</button>
+        </span>
+      ) : (
+        <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
+          <label className="field" style={{ flex: "1 1 200px" }}><span>Device name</span>
+            <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={80} /></label>
+          <label className="row small" style={{ gap: 6, height: 44 }}><input type="checkbox" checked={alertsOnly} onChange={(e) => setAlertsOnly(e.target.checked)} />Alerts only</label>
+          <button className="btn filled" disabled={busy || !info.data} onClick={enable}>Turn on</button>
+        </div>
+      )}
+      {perm === "denied" && <span className="xs" style={{ color: "var(--alert-text)" }}>Notifications are blocked for this site in the browser or system settings.</span>}
+      {msg && <div className={`banner ${msg.kind} small`}>{msg.text}</div>}
+      <button className="btn text small" style={{ alignSelf: "flex-start", padding: 0 }} aria-expanded={help} onClick={() => setHelp(!help)}>
+        {help ? "Hide the steps" : "How to turn them on (Android, iPhone, computer)"}</button>
+      {help && (
+        <div className="stack small push-help" style={{ gap: 8 }}>
+          <span><b>Android</b> — in Chrome (or the installed app) press <b>Turn on</b> and choose <b>Allow</b>. If nothing is asked: Chrome › ⋮ › Settings › Site settings › Notifications › allow this address; in Android settings › Apps › Chrome (or FM2) › Notifications must be on.</span>
+          <span><b>iPhone / iPad</b> (iOS 16.4 or later) — in Safari: Share › <b>Add to Home Screen</b>; open FM2 from the new icon, come here, <b>Turn on</b>, <b>Allow</b>. They then appear like those of any app (Settings › Notifications › FM2).</span>
+          <span><b>Computer</b> (Chrome, Edge, Firefox) — <b>Turn on</b>, then <b>Allow</b> in the box near the address bar. Notifications arrive while the browser is running (also in the background). Windows: Settings › System › Notifications › the browser must be allowed; Mac: System Settings › Notifications › the browser.</span>
+          <span className="muted">Each device is registered once. Which events are sent is the same list as below; "Alerts only" limits this device to alerts. The lab PC needs internet to send them.</span>
+        </div>
+      )}
+      {(info.data?.devices.length ?? 0) > 0 && (
+        <div className="stack" style={{ gap: 4 }}>
+          <span className="xs muted">Devices receiving notifications</span>
+          {info.data!.devices.map((d) => (
+            <span key={d.id} className="row between small" style={{ gap: 8 }}>
+              <span>{d.label} <span className="xs muted">· {d.user}{d.alerts_only ? " · alerts only" : ""}{d.last_error ? ` · last error: ${d.last_error}` : ""}</span></span>
+              <button className="btn text small" onClick={async () => { await api.pushUnsubscribe({ id: d.id }); info.refresh(); }}>Remove</button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+/** Settings › Manual (2.3.2): the manual shipped with this version (docs/manual), Italian or English. */
+function ManualView() {
+  const [lang, setLang] = useState<"it" | "en">(() => {
+    try { const v = localStorage.getItem("fm2-manual-lang"); if (v === "it" || v === "en") return v; } catch { /* storage off */ }
+    return navigator.language.toLowerCase().startsWith("it") ? "it" : "en";
+  });
+  const m = usePolling(() => api.manual(lang), 3_600_000, [lang]);
+  const pick = (l: "it" | "en") => { setLang(l); try { localStorage.setItem("fm2-manual-lang", l); } catch { /* storage off */ } };
+  return (
+    <>
+      <div className="row between" style={{ gap: 8 }}>
+        <div className="segmented" role="radiogroup" aria-label="Language" style={{ height: 36, width: 200 }}>
+          {(["it", "en"] as const).map((l) => <button key={l} role="radio" aria-checked={lang === l} className={lang === l ? "on" : ""} style={{ flex: "1 1 0" }} onClick={() => pick(l)}>{l === "it" ? "Italiano" : "English"}</button>)}
+        </div>
+        {m.data && <a className="btn text small" href={m.data.url} target="_blank" rel="noreferrer">Open on GitHub</a>}
+      </div>
+      {m.data ? <Markdown text={m.data.markdown} /> : <span className="muted small">{m.error ?? "Loading…"}</span>}
+    </>
   );
 }

@@ -1,10 +1,12 @@
 import { sidesText } from "../loopText";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { api, type Experiment, type ExperimentDraft, type LiveReactor, type LoopConfigView, type Named, type PlanCheckRow, type PlanParams, type Profile, type Template, DEFAULT_CHANNELS, type Channel, type ChannelParams } from "../api";
+import { api, type Experiment, type ExperimentDraft, type LiveReactor, type LoopConfigView, type Named, type PlanCheckRow, type PlanParams, type Profile, type Template, type Rule, DEFAULT_CHANNELS, type Channel, type ChannelParams } from "../api";
 import { usePolling } from "../hooks";
 import { Icon, StatusChip } from "../components/ui";
 import { DeleteExperiment } from "../components/DeleteExperiment";
+import { DialogX } from "../components/SidePanels";
+import { RulesSection } from "../components/RulesSection";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -147,7 +149,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
     name: existing.name, reactor_id: existing.reactor_id, planned_date: existing.planned_date, strain: existing.strain,
     medium_id: existing.medium_id, buffer_id: existing.buffer_id, working_volume_ml: existing.working_volume_ml,
     profile_id: existing.profile_id, notes: existing.notes, channels: existing.channels, plan_params: existing.plan_params,
-    buffer_volume_ml: existing.buffer_volume_ml ?? null,
+    buffer_volume_ml: existing.buffer_volume_ml ?? null, rules: existing.rules ?? [],
   } : { name: "", reactor_id: preselected ?? "R1", planned_date: today(), strain: "", notes: "", channels: [...DEFAULT_CHANNELS] });
   const [notice, setNotice] = useState<Channel | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -167,7 +169,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
     const x = t.data;
     setD({ ...d, strain: x.strain ?? d.strain, medium_id: x.medium_id ?? null, buffer_id: x.buffer_id ?? null,
       buffer_volume_ml: x.buffer_volume_ml ?? null, working_volume_ml: x.working_volume_ml ?? null, profile_id: x.profile_id ?? null,
-      plan_params: x.plan_params ?? null, channels: x.channels ?? d.channels, notes: x.notes ?? d.notes,
+      plan_params: x.plan_params ?? null, channels: x.channels ?? d.channels, notes: x.notes ?? d.notes, rules: (x as { rules?: Rule[] }).rules ?? d.rules,
       name: d.name || t.name });
     setDirty(true); setPickTemplate(false); setTplName(t.name);
     setMsg({ kind: "good", text: `Filled from template “${t.name}”: check name, date and bioreactor, then save.` });
@@ -265,7 +267,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
     { id: "general", label: "General", ok: !!d.name.trim() },
     { id: "medium", label: "Medium and buffer", ok: d.medium_id != null },
     { id: "control", label: "Control", sub: `${nCh} channel${nCh === 1 ? "" : "s"}` },
-    { id: "rules", label: "Rules", sub: "from 2.4" },
+    { id: "rules", label: "Rules", sub: `${(d.rules ?? []).length} rule${(d.rules ?? []).length === 1 ? "" : "s"}` },
     { id: "notes", label: "Notes" },
     { id: "parallel", label: "Parallel run" },
     { id: "ready", label: "Ready?" },
@@ -295,7 +297,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
           {tplName && <span className="xs muted">plan started from this template</span>}
           <span style={{ flex: 1 }} />
           {existing && <button className="btn outlined" onClick={saveTemplate} disabled={dirty} title={dirty ? "Save the plan first" : ""}>Save as template</button>}
-          <button className={existing ? "btn outlined" : "btn filled"} onClick={save} disabled={!!existing && !dirty}>{existing ? "Save plan" : "Create"}</button>
+          <button className={existing ? "btn outlined" : "btn filled"} onClick={save} disabled={!!existing && !dirty}>{existing ? "Save plan" : "Create plan"}</button>
           {existing && <button className="btn filled" disabled={dirty || !hasValues(d.plan_params) || !check.data?.reachable} onClick={loadToController}
             title={!check.data?.reachable ? "Controller off or not reachable" : dirty ? "Save the plan first" : ""}>Check and load to controller</button>}
         </div>
@@ -304,6 +306,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
       {pickTemplate && (
         <div className="scrim" onMouseDown={(x) => { if (x.target === x.currentTarget) setPickTemplate(false); }}>
           <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="tpl-t" style={{ width: "min(560px, 100vw)" }}>
+<DialogX onClick={() => setPickTemplate(false)} />
             <h2 id="tpl-t" style={{ fontSize: 20 }}>New experiment from a template</h2>
             {(templates.data ?? []).length === 0 && <span className="small muted">No templates yet: save a plan as template from its planning page.</span>}
             <div className="stack" style={{ gap: 8 }}>
@@ -364,6 +367,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
             return (
               <div className="scrim" onMouseDown={(x) => { if (x.target === x.currentTarget) setNotice(null); }}>
                 <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ch-t" aria-describedby="ch-d">
+<DialogX onClick={() => setNotice(null)} />
                   <h2 id="ch-t" style={{ fontSize: 22, fontWeight: 500, margin: 0 }}>{label}: check the controller</h2>
                   <div className="banner warn" id="ch-d"><Icon name="warn" color="#8a5a00" size={20} />
                     <span className="stack" style={{ gap: 4 }}>
@@ -395,6 +399,8 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
             </div>
           </section>
 
+          {!existing && <div className="banner small" role="note" style={{ background: "var(--surface-container)" }}>
+            <Icon name="info" size={18} />Choose the profile now: you load it on the controller after creating the plan (or later, when preparing).</div>}
           <ControlSection d={d} set={set} profiles={profiles.data ?? []} profile={profile} reactor={liveR} loopCfg={loopCfg.data}
             changed={!!existing?.profile_changed && existing.profile_id === d.profile_id && !dirty} onSaveProfile={saveAsProfile} />
           {existing && Object.entries(check.data?.assignment_differences ?? {}).map(([loop, m]) => (
@@ -411,18 +417,13 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
           )}
 
           <section className="card" id="rules" aria-labelledby="g5">
-            <div className="row between">
-              <div className="stack" style={{ gap: 2 }}>
-                <h2 id="g5" style={{ fontSize: 18 }}>Rules · run by FM2</h2>
-                <span className="small muted">Logic run by this software during the experiment on actuators that are in no loop of the controller
-                  (e.g. antifoam pump, gas valves, Addition 2 as a feed). Coming in 2.4, after the manual commands are verified.</span>
-              </div>
-              <button className="btn outlined" disabled title="Available in 2.4"><Icon name="plus" size={18} />New rule</button>
+            <div className="stack" style={{ gap: 2 }}>
+              <h2 id="g5" style={{ fontSize: 18 }}>Rules · run by FM2</h2>
+              <span className="small muted">Actions this software runs by itself while fermenting: a new setpoint at an event (e.g. cool down when the
+                fermentation is probably finished), or pump pulses at times, at events or when a probe crosses a value. Saved with the plan.</span>
             </div>
-            {loopCfg.data?.reachable && (
-              <span className="xs muted">Free actuators on {d.reactor_id}: {loopCfg.data.unassigned_pumps.length
-                ? loopCfg.data.unassigned_pumps.map((a) => a.name).join(", ") : "none"}.</span>
-            )}
+            <RulesSection rules={d.rules ?? []} onChange={(rules) => set({ rules })} state={existing?.rule_state}
+              freePumps={loopCfg.data?.reachable ? loopCfg.data.unassigned_pumps : null} editable />
           </section>
 
           <section className="card" id="notes" aria-labelledby="g4">
@@ -466,6 +467,15 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
 
           <section className="card" id="ready" aria-labelledby="rd">
             <h2 id="rd" style={{ fontSize: 18 }}>Ready for fermentation?</h2>
+            <ol className="plan-seq">
+              <li className={existing && !dirty ? "done" : "next"}>
+                <b>{existing ? (dirty ? "Save the changes" : "Plan created") : "Create plan"}</b>
+                <span className="xs muted">{existing ? (dirty ? "Save plan, above" : existing.code) : "Create plan, above: only a name is needed"}</span></li>
+              <li className={existing && !dirty && check.data?.reachable && hasValues(d.plan_params) && mismatches.length === 0 ? "done" : existing && !dirty ? "next" : ""}>
+                <b>Load to controller</b>
+                <span className="xs muted">{!hasValues(d.plan_params) ? "No profile values: nothing to load" : check.data?.reachable ? (mismatches.length ? "Check and load to controller, above — or later, when preparing" : "Controller matches the plan") : "When the controller is on: now or when preparing"}</span></li>
+              <li className={existing && !dirty ? "next" : ""}><b>Go to fermentation</b><span className="xs muted">Live page; start the run after inoculation</span></li>
+            </ol>
             {ready.map((r) => (
               <span key={r.text} className="row small" style={{ gap: 10, flexWrap: "nowrap" }}>
                 <Icon name={r.ok ? "check" : "warn"} size={18} color={r.ok ? "#1f6e5a" : r.warn ? "#8a5a00" : "#b30020"} width={2.2} />{r.text}

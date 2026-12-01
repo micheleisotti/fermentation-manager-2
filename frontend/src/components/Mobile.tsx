@@ -10,7 +10,7 @@ import { fmt, fmtAge, fmtDuration, usePolling } from "../hooks";
 import { phAndRateOption } from "./charts";
 import { EChart, Icon } from "./ui";
 import { LoopsButton, ResetCountersButton } from "./ReactorControls";
-import { ManualPumpsButton, SidePanel } from "./SidePanels";
+import { LockBanner, ManualPumpsButton, SidePanel, useLockCheck } from "./SidePanels";
 
 const outOf = (v: number | null | undefined, lo: number | null | undefined, hi: number | null | undefined) =>
   v != null && lo != null && hi != null && (v < lo || v > hi);
@@ -110,6 +110,7 @@ const SP: Record<string, { label: string; unit: string; d: number; step: number;
 
 export function SetpointSheet({ reactor, name, s, channels, initial, onClose }:
   { reactor: string; name: string; s: Snapshot; channels: Channel[]; initial: string; onClose: (changed: boolean) => void }) {
+  useLockCheck(reactor);
   const avail = Object.keys(SP).filter((k) => channels.includes(k as Channel));
   const [k, setK] = useState(avail.includes(initial) ? initial : avail[0]);
   const m = SP[k];
@@ -154,6 +155,7 @@ export function SetpointSheet({ reactor, name, s, channels, initial, onClose }:
   );
   return (
     <SidePanel title={`${m.label} · ${name}`} busy={busy} onClose={() => onClose(changed)}>
+      <LockBanner reactor={reactor} name={name} />
       <div className="row" style={{ gap: 6 }}>
         {avail.map((x) => <button key={x} className={`chip ${x === k ? "on" : ""}`} onClick={() => pick(x)}>{SP[x].label}</button>)}
       </div>

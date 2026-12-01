@@ -5,6 +5,7 @@ FastAPI application. One service process hosts the API, the acquisition thread a
 
 from __future__ import annotations
 
+import threading
 import time
 import io
 from types import SimpleNamespace
@@ -49,6 +50,9 @@ from ..models import (
 from ..services import commands
 from .. import users as users_mod
 from ..models import GUEST_NAME, User, utcnow
+from ..updates import Updates, newer
+from ..webpush import PushStore
+from .. import rules as rules_mod
 from . import schemas as S
 
 
@@ -82,31 +86,58 @@ def create_app(settings: Settings, drivers: Optional[dict[str, ControllerDriver]
                 except ValueError as ex:
                     log.error("bioreactor %s: %s", r["id"], ex)
     app_settings = AppSettings(sessions)
-    notifier = Notifier(app_settings)
+    push = PushStore(Path(settings.data_dir))
+    notifier = Notifier(app_settings, push=push)
     acq = Acquisition(drivers, sessions, settings.sampling_interval_s, clock=clock,
                       alert_params=app_settings.alert_params(), notifier=notifier,
                       intervals={r["id"]: r["interval_s"] for r in reactors if r["id"] in drivers})
+    acq.phase_params = app_settings.phase_params()
     backups = BackupManager(db_file, app_settings)
 
     def _apply(section: str, _value: dict) -> None:
         if section == "alerts":          # new thresholds apply to running experiments at once
             acq.alert_params = app_settings.alert_params()
+            acq.phase_params = app_settings.phase_params()
             for st in acq.alert_states.values():
                 st.params = acq.alert_params
     app_settings.on_change(_apply)
 
     def _manual_stopped(run, why: str, ml: Optional[float]) -> None:
         dur = max(0.0, time.monotonic() - run.started)
-        msg = (f"{run.reactor_id}: manual pump {run.name} by {run.author}: {dur:.1f} s"
+        msg = (f"{run.reactor_id}: {'pump' if run.tag else 'manual pump'} {run.name} by {run.author}: {dur:.1f} s"
                + (f", {ml:.2f} mL" if ml is not None else "") + f" ({why})")
         with session_scope(sessions) as s:
             exp = s.scalar(select(Experiment).where(Experiment.reactor_id == run.reactor_id, Experiment.status.in_(ACTIVE)))
+            if run.tag and acq.rule_engine is not None:      # volume from the pump's counter, for the rule's maximum
+                acq.rule_engine.add_ml(run.tag["experiment_id"], run.tag["rule_id"], ml)
             s.add(Event(experiment_id=exp.id if exp else None, reactor_id=run.reactor_id, kind="manual_pump",
                         severity="info" if why == "released" else "alert", message=msg))
-    manual = ManualPumps(acq.drivers, Path(settings.data_dir) / "manual-outputs.json", on_stop=_manual_stopped)
+    def _manual_failed(run, err: str) -> None:
+        with session_scope(sessions) as s:
+            exp = s.scalar(select(Experiment).where(Experiment.reactor_id == run.reactor_id, Experiment.status.in_(ACTIVE)))
+            s.add(Event(experiment_id=exp.id if exp else None, reactor_id=run.reactor_id, kind="rule_error" if run.tag else "manual_pump",
+                        severity="alert",
+                        message=f"{run.reactor_id}: pump {run.name} could NOT be switched off (controller not answering: {err[:120]}). "
+                                "It may still be running: stop it on the controller's display. FM2 keeps trying."))
+    manual = ManualPumps(acq.drivers, Path(settings.data_dir) / "manual-outputs.json", on_stop=_manual_stopped, on_fail=_manual_failed)
+    acq.rule_engine = rules_mod.RuleEngine(manual, acq.drivers, acq.alert_state_for, app_settings.setpoint_ranges)
+
+    updates = Updates(Path(settings.data_dir))
+
+    def _report_update() -> None:
+        res = updates.take_result()
+        if not res:
+            return
+        ok = res.get("state") == "done"
+        msg = (f"FM2 updated {res.get('from', '?')} → {res.get('to', '?')} (by {res.get('by', '?')})" if ok else
+               f"FM2 update to {res.get('ref', '?')} failed: {res.get('message', '')}"
+               + (" — back to the previous version" if res.get("rolled_back") else ""))
+        with session_scope(sessions) as s:
+            s.add(Event(experiment_id=None, reactor_id="-", kind="update", severity="good" if ok else "alert", message=msg))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        _report_update()
         if start_acquisition:
             manual.recover()
             manual.start()
@@ -121,6 +152,8 @@ def create_app(settings: Settings, drivers: Optional[dict[str, ControllerDriver]
     app.state.settings, app.state.sessions, app.state.acq, app.state.clock = settings, sessions, acq, clock
     app.state.app_settings, app.state.notifier, app.state.backups = app_settings, notifier, backups
     app.state.manual = manual
+    app.state.updates = updates
+    app.state.push = push
     app.state.auth_secret = users_mod.load_secret(db_file.parent / "auth-secret.txt")
     app.state.pin_throttle = users_mod.Throttle()
     @app.middleware("http")
@@ -275,6 +308,9 @@ ROLE_RULES: list[tuple[str, str, Optional[str]]] = [
     ("ANY", r"^/api/bioreactors", "admin"),
     ("DELETE", r"^/api/experiments/\d+$", "admin"),
     ("POST", r"^/api/reactors/[^/]+/loop-assignment$", "admin"),
+    ("DELETE", r"^/api/users/\d+$", "admin"),
+    ("ANY", r"^/api/push", None),                         # any user (observers too) can get notifications on a device
+    ("POST", r"^/api/system/update$", "admin"),
 ]
 
 
@@ -553,7 +589,9 @@ def _clean_template(d: Optional[dict], db: Session) -> dict:
     for k, model in (("medium_id", Medium), ("buffer_id", Buffer), ("profile_id", ControllerProfile)):
         if d.get(k) is not None and db.get(model, d[k]) is None:
             raise HTTPException(422, f"{k.replace('_id', '')} not found")
-    d["rules"] = []   # FM2 rules come with the pump commands (verified on the controller first)
+    d["rules"] = _clean_rules(d.get("rules")) or []
+    for r in d["rules"]:
+        r.pop("id", None)      # each experiment made from the template gets new rule ids
     return d
 
 
@@ -582,7 +620,7 @@ def create_template(body: S.TemplateIn, request: Request, db: Session = Depends(
         raise HTTPException(409, f"A template named {name} already exists.")
     if body.from_experiment_id is not None:
         e = _404(db.get(Experiment, body.from_experiment_id))
-        data = {k: getattr(e, k) for k in TEMPLATE_KEYS if k != "rules" and hasattr(e, k)}
+        data = {k: getattr(e, k) for k in TEMPLATE_KEYS if hasattr(e, k)}
         data["plan_params"] = e.plan_params or (profile_params(e.profile) if e.profile else None)
         data["channels"] = e.channels
     else:
@@ -783,6 +821,13 @@ def list_experiments(db: Session = Depends(get_db), status: Optional[str] = None
     return [_exp_out(e) for e in db.scalars(stmt)]
 
 
+def _clean_rules(rules):
+    try:
+        return rules_mod.clean_rules(rules)
+    except rules_mod.RuleError as ex:
+        raise HTTPException(422, f"Rules: {ex}")
+
+
 @router.post("/experiments", response_model=S.ExperimentOut, status_code=201)
 def create_experiment(body: S.ExperimentIn, request: Request, db: Session = Depends(get_db)):
     if body.reactor_id not in request.app.state.acq.drivers:
@@ -792,6 +837,7 @@ def create_experiment(body: S.ExperimentIn, request: Request, db: Session = Depe
     data["channels"] = _check_channels(data.get("channels"))
     data["author"] = who(request, db)
     data["plan_params"] = _clean_plan(data.get("plan_params"))
+    data["rules"] = _clean_rules(data.get("rules"))
     prof = db.get(ControllerProfile, data["profile_id"]) if data.get("profile_id") else None
     if data.get("profile_id") and prof is None:
         raise HTTPException(422, "Profile not found")
@@ -828,7 +874,10 @@ def patch_experiment(exp_id: int, body: S.ExperimentPatch, db: Session = Depends
         data["channels"] = _check_channels(data["channels"])
     if "plan_params" in data:
         data["plan_params"] = _clean_plan(data["plan_params"])
-    if e.status != ExperimentStatus.planned and "reactor_id" in data:
+    if "rules" in data:
+        if e.status in (ExperimentStatus.completed, ExperimentStatus.aborted):
+            raise HTTPException(409, "Rules can be changed until the end of the experiment")
+        data["rules"] = _clean_rules(data["rules"])
         raise HTTPException(409, "The reactor can only be changed while planned")
     if e.status not in (ExperimentStatus.planned, ExperimentStatus.preparing) and {"profile_id", "plan_params"} & data.keys():
         raise HTTPException(409, "Profile and controller parameters can only be changed before Start")
@@ -1336,11 +1385,58 @@ def edit_measurement(mid: int, body: S.MeasurementPatch, request: Request, db: S
 
 # --- live, setpoints, events ------------------------------------------------------------
 
+LOCK_REPROBE_S = 60      # while a reactor is locked by a login on its display, check again at most this often
+LOCK_PROBE_MIN_S = 10    # on-demand checks (opening Loops / Edit / pumps) at most this often
+
+
+def _probe_lock(drv, force: bool = False) -> None:
+    """Re-check a display login in the background (never blocks a request; one probe at a time per driver)."""
+    if getattr(drv, "_lock_probing", False):
+        return
+    last = drv.lock_checked_at
+    gap = LOCK_PROBE_MIN_S if force else LOCK_REPROBE_S
+    if last is not None and time.monotonic() - last < gap:
+        return
+    drv._lock_probing = True
+
+    def run():
+        try:
+            drv.probe_login()
+        except DriverError as ex:
+            log.info("%s: login check: %s", drv.reactor_id, ex)
+        except Exception:
+            log.exception("%s: login check failed", drv.reactor_id)
+        finally:
+            drv._lock_probing = False
+    threading.Thread(target=run, name=f"lock-probe-{drv.reactor_id}", daemon=True).start()
+
+
+def lock_view(drv) -> dict:
+    since = drv.locked_since
+    return {"locked": since is not None, "locked_for_s": None if since is None else round(time.monotonic() - since),
+            "checking": bool(getattr(drv, "_lock_probing", False))}
+
+
+@router.get("/reactors/{rid}/lock")
+def reactor_lock(rid: str, request: Request, check: bool = False):
+    """Is someone logged in on this controller's display (FM2's commands blocked)? check=true: look now."""
+    acq: Acquisition = request.app.state.acq
+    drv = acq.drivers.get(rid)
+    if drv is None:
+        raise HTTPException(404, "Unknown bioreactor")
+    if check:
+        _probe_lock(drv, force=True)
+    return lock_view(drv)
+
+
 @router.get("/reactors/live")
 def reactors_live(request: Request, db: Session = Depends(get_db)):
     acq: Acquisition = request.app.state.acq
     now = now_of(request)
     out = []
+    for drv in acq.drivers.values():
+        if drv.locked_since is not None:
+            _probe_lock(drv)
     names = {r.id: r for r in db.scalars(select(Reactor))}
     order = sorted(acq.live.items(), key=lambda kv: (names[kv[0]].position if kv[0] in names else 99, kv[0]))
     for rid, live in order:
@@ -1353,6 +1449,7 @@ def reactors_live(request: Request, db: Session = Depends(get_db)):
             "online": live.last_error is None and live.last_ok is not None,
             "last_reading_age_s": (now - live.last_ok).total_seconds() if live.last_ok else None,
             "error": live.last_error,
+            "lock": lock_view(acq.drivers[rid]) if rid in acq.drivers else None,
             "snapshot": None if snap is None else {k: v for k, v in snap.__dict__.items()
                                                    if k not in ("ts", "ph_control", "temperature_control")},
             "ph_control": None if snap is None else snap.ph_control.__dict__,
@@ -1877,7 +1974,7 @@ def experiment_timeline(exp_id: int, db: Session = Depends(get_db), limit: int =
     return items[:limit]
 
 
-DETECTED_EVENT_KINDS = ("phase_acidification", "phase_exponential", "probably_finished", "finished")
+DETECTED_EVENT_KINDS = ("phase_acidification", "phase_exponential", "phase_exp_end", "probably_finished", "finished")
 
 
 @router.get("/events/recent", response_model=list[S.EventOut])
@@ -2017,7 +2114,9 @@ def experiment_analysis(exp_id: int, request: Request, db: Session = Depends(get
                     "total_base_ml": bd.get("total_ml") if "ph" in ch else None,
                     "peak_base_rate_ml_min": bd.get("peak_rate_ml_min") if "ph" in ch else None,
                     "out_of_limit_events": int(n_out),
-                    "t_end_h": (res.get("estimated_end") or {}).get("t_end_h")},
+                    "t_end_h": (res.get("estimated_end") or {}).get("t_end_h"),
+                    "t_exp_h": (res.get("estimated_end") or {}).get("t_exp_h"),
+                    "t_exp_end_h": (res.get("estimated_end") or {}).get("t_exp_end_h")},
         "models": {k: v[0] for k, v in kinetics.MODELS.items()},
         "manual": manual, "fits": fits, "step_h": step_h, "bin_h": bin_h,
         "series_defs": [{"key": sd.key, "label": sd.label, "unit": sd.unit} for sd in report.CONTROLLER_SERIES
@@ -2084,6 +2183,8 @@ SESSION_PARAMS = [  # (key, label, unit, source); "fit" keys come from the model
     ("t_half_total_h", "Time to 50 % of total base", "h", "controller, cumulative"),
     ("last_hour_rate_ml_min", "Base rate in the last hour", "mL min⁻¹", "slowdown at end of run"),
     ("base_per_final_od", "Total base per final OD600", "mL AU⁻¹", "acid produced per biomass, proxy"),
+    ("t_exp_h", "Start of the exponential phase", "h", "base rate rising (detected phase)"),
+    ("t_exp_end_h", "End of the exponential phase", "h", "peak base rate passed (detected phase)"),
     ("t_end_h", "Estimated end of fermentation", "h", "base rate below the 'probably finished' threshold"),
     # how well the loops held the setpoint (analysis.control): effective mean vs setpoint
     ("ph_mean", "pH, effective mean during regulation", "", "control"),
@@ -2105,8 +2206,13 @@ def _estimated_end(request: Optional[Request], df: pd.DataFrame) -> Optional[dic
     if df.empty or "base_cumulative_ml" not in df:
         return None
     p = _end_params(request)
-    return base_dosing.estimate_end(df["t_h"].astype(float), pd.to_numeric(df["base_cumulative_ml"], errors="coerce"),
-                                    p.finished_fraction, p.finished_hold_s / 3600.0, p.rate_window_s / 3600.0).__dict__
+    t, cum = df["t_h"].astype(float), pd.to_numeric(df["base_cumulative_ml"], errors="coerce")
+    out = base_dosing.estimate_end(t, cum, p.finished_fraction, p.finished_hold_s / 3600.0, p.rate_window_s / 3600.0).__dict__
+    pp = request.app.state.app_settings.phase_params() if request is not None else base_dosing.PhaseParams()
+    ph = pd.to_numeric(df["ph"], errors="coerce") if "ph" in df else None
+    ph_ = base_dosing.detect_phases(t, cum, t if ph is not None else None, ph, pp)
+    out.update({"t_acid_h": ph_.t_acid_h, "t_exp_h": ph_.t_exp_h, "t_exp_end_h": ph_.t_exp_end_h})
+    return out
 
 
 def _control_values(ctrl: dict) -> dict:
@@ -2211,7 +2317,8 @@ def _experiment_values(db: Session, e: Experiment, fit_variable: str, model: str
                                               float(od[-1]) if len(od) else None).__dict__, buffer_factor(e))
     cv = _control_values(control.summarize(df, channels_of(e))) if not df.empty else {}
     if "ph" in channels_of(e) and not df.empty:
-        bd["t_end_h"] = (_estimated_end(request, df) or {}).get("t_end_h")
+        ee = _estimated_end(request, df) or {}
+        bd["t_end_h"], bd["t_exp_h"], bd["t_exp_end_h"] = ee.get("t_end_h"), ee.get("t_exp_h"), ee.get("t_exp_end_h")
     vals = {k: (p.get(k) if src == "fit" else cv.get(k) if src == "control" else bd.get(k)) for k, _, _, src in SESSION_PARAMS}
     return {"values": vals, "fit_error": err, "fit_warnings": p.get("warnings", [])}
 
@@ -2576,7 +2683,10 @@ def export_tables(db: Session, exp_id: int, blocks=EXPORT_BLOCKS, resample_min: 
         rd = _readings_df(db, exp_id)
         if not rd.empty and "ph" in channels_of(e):
             end = _estimated_end(request, rd) or {}
-            rows += [{"block": "base dosing", "parameter": "estimated_end_h", "value": end.get("t_end_h")},
+            rows += [{"block": "base dosing", "parameter": "exponential_phase_start_h", "value": end.get("t_exp_h")},
+                     {"block": "base dosing", "parameter": "exponential_phase_end_h", "value": end.get("t_exp_end_h")},
+                     {"block": "base dosing", "parameter": "acidification_start_h", "value": end.get("t_acid_h")},
+                     {"block": "base dosing", "parameter": "estimated_end_h", "value": end.get("t_end_h")},
                      {"block": "base dosing", "parameter": "estimated_end_rule",
                       "value": f"base rate < {end.get('fraction', 0):.0%} of peak for {end.get('hold_h', 0) * 60:.0f} min"}]
         if not rd.empty:
@@ -2653,6 +2763,83 @@ def _user_out(u: User, db: Optional[Session] = None) -> dict:
     if db is not None:
         out["effective_role"] = effective_role(u, db)
     return out
+
+
+# --- analysis code (2.3.2): the scripts behind every result, readable from Settings ---------------------
+
+ANALYSIS_FILES = {
+    "kinetics.py": {
+        "title": "Growth kinetics",
+        "what": "Fits growth models on ln(X/X0) of a manual variable (OD600, AFU...) and computes yields, productivity "
+                "and specific rates with the integral method on the measured points.",
+        "libraries": ["NumPy", "SciPy (optimize.curve_fit)"],
+        "references": ["Zwietering M.H. et al. (1990) Modeling of the bacterial growth curve. Appl Environ Microbiol 56:1875–1881",
+                       "Baranyi J., Roberts T.A. (1994) A dynamic approach to predicting bacterial growth in food. Int J Food Microbiol 23:277–294"],
+    },
+    "stats.py": {
+        "title": "Statistics of analysis sessions",
+        "what": "Replicate curves (mean ± SD on the common time range) and comparison of parameters between conditions: "
+                "Welch's t-test with the 95 % CI of the difference for 2 conditions, one-way ANOVA with Tukey HSD for 3 or more.",
+        "libraries": ["NumPy", "SciPy (stats.ttest_ind, stats.f_oneway, stats.tukey_hsd, stats.t)"],
+        "references": ["Welch B.L. (1947) Biometrika 34:28–35", "Tukey J.W. (1949) Biometrics 5:99–114"],
+    },
+    "base_dosing.py": {
+        "title": "Buffer dosing",
+        "what": "Volume, rate and episodes of buffer dosing from the controller's cumulative counter, with counter resets "
+                "and gaps in the readings handled explicitly; estimated end of fermentation.",
+        "libraries": ["NumPy"], "references": [],
+    },
+    "control.py": {
+        "title": "Regulation",
+        "what": "How well each loop held its setpoint once regulating (mean, offset, time within tolerance, crossings) "
+                "and rule-based hints on the loop parameters.",
+        "libraries": ["NumPy"], "references": [],
+    },
+    "report.py": {
+        "title": "Single-experiment report and figures",
+        "what": "Controller series averaged over an interval, manual measurements grouped by time point, publication figures.",
+        "libraries": ["NumPy", "pandas", "Matplotlib"], "references": [],
+    },
+}
+SCIPY_CITATION = "Virtanen P. et al. (2020) SciPy 1.0: fundamental algorithms for scientific computing in Python. Nat Methods 17:261–272"
+
+
+MANUAL_DIR = Path(__file__).resolve().parents[3] / "docs" / "manual"
+
+
+@router.get("/manual")
+def manual(lang: str = "it"):
+    """User manual (2.3.2): docs/manual/manual.<lang>.md, Italian and English."""
+    if lang not in ("it", "en"):
+        raise HTTPException(404, "Manual available in it and en")
+    f = MANUAL_DIR / f"manual.{lang}.md"
+    if not f.exists():
+        raise HTTPException(404, "Manual not found in this installation")
+    return {"lang": lang, "markdown": f.read_text(encoding="utf-8"), "url": f"{citation.URL}/blob/v{__version__}/docs/manual/manual.{lang}.md"}
+
+
+@router.get("/analysis-code")
+def analysis_code():
+    import hashlib
+    from .. import analysis as an_pkg
+    base = Path(an_pkg.__file__).parent
+    files = []
+    for name, meta in ANALYSIS_FILES.items():
+        p = base / name
+        if not p.exists():
+            continue
+        data = p.read_bytes()
+        files.append({"name": name, **meta, "lines": data.count(b"\n") + 1, "sha256": hashlib.sha256(data).hexdigest()[:12],
+                      "url": f"{citation.URL}/blob/v{__version__}/backend/fm2/analysis/{name}"})
+    return {"version": __version__, "doi": citation.doi_for(), "scipy_citation": SCIPY_CITATION, "files": files}
+
+
+@router.get("/analysis-code/{name}")
+def analysis_code_file(name: str):
+    from .. import analysis as an_pkg
+    if name not in ANALYSIS_FILES:
+        raise HTTPException(404, "Unknown file")
+    return {"name": name, "source": (Path(an_pkg.__file__).parent / name).read_text(encoding="utf-8")}
 
 
 @router.get("/users")
@@ -2740,6 +2927,38 @@ def set_role(uid: int, body: S.RoleIn, request: Request, db: Session = Depends(g
     return _user_out(u, db)
 
 
+DELETED_AUTHOR = "deleted by admin"
+
+
+@router.delete("/users/{uid}")
+def delete_user(uid: int, request: Request, db: Session = Depends(get_db)):
+    """
+    Administrator only. The user disappears; on everything they wrote (experiments, profiles, events, measures...)
+    the author becomes "deleted by admin". Not Guest, not yourself, not the last administrator.
+    """
+    require_role(request, db, "admin")
+    u = _404(db.get(User, uid))
+    me_ = current_user(request, db)
+    if u.name == GUEST_NAME:
+        raise HTTPException(422, "Guest cannot be deleted.")
+    if me_ is not None and me_.id == u.id:
+        raise HTTPException(409, "You cannot delete yourself: ask another administrator.")
+    if u.role == "admin" and db.scalar(select(func.count()).select_from(User).where(
+            User.role == "admin", User.archived.is_(False))) <= 1:
+        raise HTTPException(409, "This is the last administrator and cannot be deleted.")
+    name, renamed = u.name, 0
+    for table in Base.metadata.sorted_tables:
+        if "author" in table.c and table.name != User.__tablename__:
+            renamed += db.execute(table.update().where(table.c.author == name).values(author=DELETED_AUTHOR)).rowcount or 0
+    db.delete(u)
+    by = who(request, db)
+    log.info("user %s deleted by %s (%d records re-attributed)", name, by, renamed)
+    db.add(Event(experiment_id=None, reactor_id="-", kind="user_deleted", severity="info",
+                 message=f"User {name} deleted (by {by}); their records now show \"{DELETED_AUTHOR}\""))
+    db.flush()
+    return {"deleted": uid, "records": renamed}
+
+
 @router.put("/users/{uid}")
 def update_user(uid: int, body: S.UserPatch, request: Request, db: Session = Depends(get_db)):
     """Rename, set/change/remove the PIN or archive. A user with a PIN can be changed only when signed in as them."""
@@ -2788,6 +3007,41 @@ def put_settings(section: str, body: dict, request: Request):
     return request.app.state.app_settings.public()[section]
 
 
+# --- web push (2.3.2): notifications on this device ----------------------------------------------
+
+@router.get("/push")
+def push_info(request: Request):
+    p: PushStore = request.app.state.push
+    return {"public_key": p.public_key(),
+            "devices": [{k: d.get(k) for k in ("id", "label", "user", "alerts_only", "added", "last_error")} for d in p.all()]}
+
+
+@router.post("/push/subscribe")
+def push_subscribe(body: dict, request: Request, db: Session = Depends(get_db)):
+    p: PushStore = request.app.state.push
+    try:
+        row = p.add(body.get("subscription") or {}, str(body.get("label") or ""), who(request, db), bool(body.get("alerts_only")))
+    except ValueError as ex:
+        raise HTTPException(422, str(ex))
+    return {k: row[k] for k in ("id", "label", "user", "alerts_only", "added")}
+
+
+@router.post("/push/unsubscribe")
+def push_unsubscribe(body: dict, request: Request):
+    """Remove a device by id (from the list) or by endpoint (this device, when it turns notifications off)."""
+    p: PushStore = request.app.state.push
+    return {"removed": p.remove(sid=body.get("id"), endpoint=body.get("endpoint"))}
+
+
+@router.post("/push/test")
+def push_test(body: dict, request: Request):
+    p: PushStore = request.app.state.push
+    sent, errors = p.send("FM2 test", "Notifications work on this device.", "good", "/settings#alerts", only=body.get("id"))
+    if not sent:
+        raise HTTPException(502, "; ".join(errors) or "no device registered")
+    return {"sent": sent, "errors": errors}
+
+
 @router.post("/settings/notifications/test")
 def test_notification(request: Request):
     cfg = request.app.state.app_settings.get("notifications")
@@ -2828,6 +3082,54 @@ def backup_run(request: Request):
     except BackupError as ex:
         raise HTTPException(502, str(ex))
     return {"file": str(f), **request.app.state.backups.status()}
+
+
+@router.get("/system/update")
+def update_info(request: Request, check: bool = False, db: Session = Depends(get_db)):
+    """Is a newer release on GitHub? Can this PC update itself from the app now? (2.3.2, manual updates)"""
+    up: Updates = request.app.state.updates
+    up.check(force=check)
+    latest = up.latest
+    available = newer(latest["version"]) if latest else False
+    if available:
+        seen = Path(request.app.state.settings.data_dir) / "update-seen.txt"
+        try:
+            last = seen.read_text().strip() if seen.exists() else ""
+            if last != latest["version"]:
+                seen.write_text(latest["version"])
+                db.add(Event(experiment_id=None, reactor_id="-", kind="update_available", severity="info",
+                             message=f"FM2 {latest['version']} is available: Settings › Updates"))
+        except OSError:
+            pass
+    active = [e.code for e in db.scalars(select(Experiment).where(Experiment.status.in_(ACTIVE)))]
+    blocked = (f"Experiments in progress ({', '.join(active)}): update when they have ended." if active else None)
+    task = Updates.task_installed()
+    return {"current": __version__, "latest": latest, "available": available, "error": up.error,
+            "task_installed": task, "blocked": blocked, "status": up.status(),
+            "can_update": bool(available and task and not blocked)}
+
+
+@router.post("/system/update")
+def update_now(request: Request, db: Session = Depends(get_db)):
+    require_role(request, db, "admin")
+    up: Updates = request.app.state.updates
+    up.check()
+    if not up.latest or not newer(up.latest["version"]):
+        raise HTTPException(409, "No newer release to install.")
+    active = [e.code for e in db.scalars(select(Experiment).where(Experiment.status.in_(ACTIVE)))]
+    if active:
+        raise HTTPException(409, f"Experiments in progress ({', '.join(active)}): update when they have ended.")
+    if not Updates.task_installed():
+        raise HTTPException(501, "Updating from the app is not set up on this PC: run deploy\\windows\\install-update-task.ps1 "
+                                 "once as administrator (or update with update.ps1).")
+    by = who(request, db)
+    try:
+        up.start(up.latest["tag"], by)
+    except Exception as ex:
+        raise HTTPException(500, f"Could not start the update: {ex}")
+    db.add(Event(experiment_id=None, reactor_id="-", kind="update", severity="info",
+                 message=f"Update to {up.latest['version']} started by {by}: the service restarts in a moment"))
+    return {"started": True, "to": up.latest["version"]}
 
 
 @router.get("/system")

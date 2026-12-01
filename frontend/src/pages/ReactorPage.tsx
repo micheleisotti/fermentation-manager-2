@@ -5,7 +5,7 @@ import { fmtDuration, usePolling, fmtAge } from "../hooks";
 import { EChart, Icon, StatusChip } from "../components/ui";
 import { LoopsButton, ResetCountersButton } from "../components/ReactorControls";
 import { LoopCards } from "../components/LoopCards";
-import { loopDots, ManualPumpsButton } from "../components/SidePanels";
+import { LockNote, loopDots, ManualPumpsButton } from "../components/SidePanels";
 import { TREND_VARS, trendsOption } from "../components/charts";
 import { reactorName } from "../components/Shell";
 
@@ -83,6 +83,7 @@ export function ReactorPage() {
             </>
           ) : <Link className="btn tonal" to={`/experiments/new?reactor=${reactor}`}>Plan experiment</Link>}
         </header>
+        <LockNote lock={r?.lock} name={name} />
         <div className="action-bar">
           {r && <span className="run-chip"><span className={`dot ${r.online ? "ok" : "bad"}`} />{r.online ? `last reading ${fmtAge(r.last_reading_age_s)} ago` : "not reachable"}</span>}
           <span className="ab-sep" />

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type CommandResult, type Snapshot } from "../api";
 import { Icon } from "./ui";
+import { DialogX } from "./SidePanels";
 
 const META: Record<string, { label: string; unit: string; digits: number; lo?: keyof Snapshot; hi?: keyof Snapshot; sp: keyof Snapshot }> = {
   ph: { label: "pH", unit: "", digits: 2, lo: "ph_low_limit", hi: "ph_high_limit", sp: "ph_setpoint" },
@@ -31,6 +32,7 @@ export function SetpointDialog({ reactor, parameter, snapshot, remote, onClose }
   return (
     <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(!!result); }}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="sp-title">
+<DialogX onClick={() => onClose(!!result)} />
         <h2 id="sp-title">{m.label} setpoint · <span className="mono">{reactor}</span></h2>
         {!result ? (
           <>
