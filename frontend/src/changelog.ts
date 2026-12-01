@@ -1,5 +1,17 @@
 /** Short changelog shown in Settings › Credits (newest first). Keep each line short. */
 export const CHANGELOG: { version: string; date: string; items: string[] }[] = [
+  { version: "2.3.2", date: "2026-12", items: [
+    "Phones: sheets from the bottom with a darker backdrop, a grab bar to drag them closed (or up) and a close button everywhere",
+    "Phones: notifications and the account menu open as sheets and close like the others; filters of Experiments and Library are menus",
+    "Settings: sections open on tap (phone and desktop), no index",
+    "App notifications (push) on Android, iPhone (app on the Home screen) and computers, with the steps for each system",
+    "Settings › Updates: new release notice and Update now for administrators (never during an experiment; back to the previous version if the new one does not start)",
+    "Banner when someone is logged in on the controller's display or web UI: FM2's commands are blocked until they log out",
+    "Settings › Analysis code: every analysis script, its libraries and references, readable in the app",
+    "Administrators can delete users: what they wrote shows \"deleted by admin\"",
+    "Bioreactors: Remove always visible, with the reason when it is not possible; no false error after removing",
+    "Planning: numbered steps Create plan → Load to controller → Go to fermentation",
+  ] },
   { version: "2.3.1", date: "2026-11", items: [
     "Phone layout as in the mobile prototype: header with icon, name and status dots (tap for details), bell and account",
     "Home on phones: compact tiles with the value pill (base mL with pH); tap opens the preview from the bottom",
