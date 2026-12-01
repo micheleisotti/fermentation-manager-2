@@ -111,3 +111,21 @@ def test_idle_history_kept_three_hours(env):
     assert h["window_h"] == 3 and 170 <= len(h["points"]) <= 181
     assert h["points"][-1]["ph"] is not None
     assert c.get("/api/experiments").json() == [] or True
+
+
+def test_admin_deletes_user_and_records_show_deleted(env):
+    c, _, _ = env
+    anna, h_anna = _user(c, "Anna", "1234")
+    bob, h_bob = _user(c, "Bob", "5678")
+    c.post(f"/api/users/{anna['id']}/first-admin", headers=h_anna)
+    e = c.post("/api/experiments", json={"name": "run by Bob", "reactor_id": "R1"}, headers=h_bob).json()
+    assert e["author"] == "Bob"
+    assert c.delete(f"/api/users/{bob['id']}", headers=h_bob).status_code == 403        # operator
+    assert c.delete(f"/api/users/{anna['id']}", headers=h_anna).status_code == 409      # yourself
+    guest = next(u for u in c.get("/api/users").json() if u["guest"])
+    assert c.delete(f"/api/users/{guest['id']}", headers=h_anna).status_code == 422
+    r = c.delete(f"/api/users/{bob['id']}", headers=h_anna).json()
+    assert r["deleted"] == bob["id"] and r["records"] >= 1
+    assert "Bob" not in [u["name"] for u in c.get("/api/users?include_archived=true").json()]
+    assert c.get(f"/api/experiments/{e['id']}").json()["author"] == "deleted by admin"
+    assert c.get("/api/auth/me", headers=h_bob).json()["user"] is None

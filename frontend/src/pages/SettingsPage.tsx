@@ -191,7 +191,13 @@ function UsersSection() {
               <td>{u.archived ? "archived" : "active"}</td>
               <td className="num">{!u.guest && (!u.has_pin || u.id === me.id) && u.id !== me.id && (
                 <button className="btn text" onClick={() => run(async () => { await api.updateUser(u.id, { archived: !u.archived }); })}>
-                  {u.archived ? "Restore" : "Archive"}</button>)}</td>
+                  {u.archived ? "Restore" : "Archive"}</button>)}
+                {!u.guest && u.id !== me.id && ctx.adminsExist && ctx.role === "admin" && (
+                  <button className="btn text" style={{ color: "#b30020" }} onClick={() => run(async () => {
+                    if (!window.confirm(`Delete ${u.name}? This cannot be undone. Experiments, profiles and other records they wrote stay, with the author shown as "deleted by admin".`)) return;
+                    const r = await api.deleteUser(u.id);
+                    return `${u.name} deleted${r.records ? `: ${r.records} record${r.records === 1 ? "" : "s"} now show "deleted by admin"` : ""}.`;
+                  })}>Delete</button>)}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -649,11 +655,15 @@ function BioreactorsSection({ sampling }: { sampling?: number }) {
                   catch (x) { setTest({ ...test, [b.id]: `✗ ${(x as Error).message}` }); }
                 }}>Test connection</button>
                 {b.address && b.driver === "ez2control" && <a className="btn text" href={`http://${b.address}`} target="_blank" rel="noreferrer">Controller web UI</a>}
-                {b.experiments === 0 && <button className="btn text" style={{ color: "#b30020" }} onClick={async () => {
-                  if (!window.confirm(`Remove ${b.name}? It has no experiments.`)) return;
-                  try { await api.deleteBioreactor(b.id); list.refresh(); } catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); }
-                }}>Remove</button>}
+                {admin && <button className="btn text" style={{ color: b.experiments === 0 ? "#b30020" : undefined }} disabled={b.experiments > 0}
+                  title={b.experiments > 0 ? `Used by ${b.experiments} experiment${b.experiments === 1 ? "" : "s"}: disable it instead` : undefined}
+                  onClick={async () => {
+                    if (!window.confirm(`Remove ${b.name}? It has no experiments.`)) return;
+                    try { await api.deleteBioreactor(b.id); list.refresh(); setMsg({ kind: "good", text: `${b.name} removed.` }); }
+                    catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); }
+                  }}>Remove</button>}
               </div>
+              {admin && b.experiments > 0 && <span className="xs muted">Cannot be removed: used by {b.experiments} experiment{b.experiments === 1 ? "" : "s"}. Untick Enabled to stop reading it.</span>}
             </fieldset>
           );
         })}

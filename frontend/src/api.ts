@@ -202,6 +202,8 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     try { detail = (await r.json()).detail ?? detail; } catch { /* not JSON */ }
     throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
+  // 204 No Content (DELETE and similar): nothing to parse
+  if (r.status === 204 || r.headers.get("content-length") === "0") return undefined as T;
   return r.json() as Promise<T>;
 }
 
@@ -287,6 +289,7 @@ export const api = {
   users: (archived = false) => req<UserInfo[]>(`/users${archived ? "?include_archived=true" : ""}`),
   me: () => req<{ user: UserInfo | null; role?: string; admins_exist?: boolean; client_local?: boolean }>("/auth/me"),
   firstAdmin: (id: number) => req<UserInfo>(`/users/${id}/first-admin`, { method: "POST" }),
+  deleteUser: (id: number) => req<{ deleted: number; records: number }>(`/users/${id}`, { method: "DELETE" }),
   setRole: (id: number, role: string) => req<UserInfo>(`/users/${id}/role`, { method: "PUT", body: JSON.stringify({ role }) }),
   login: (user_id: number, pin?: string) => req<{ user: UserInfo; token: string }>("/auth/login", { method: "POST", body: JSON.stringify({ user_id, pin }) }),
   createUser: (name: string, pin?: string) => req<{ user: UserInfo; token: string }>("/users", { method: "POST", body: JSON.stringify({ name, pin: pin || null }) }),

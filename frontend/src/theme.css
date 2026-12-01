@@ -744,3 +744,12 @@ html, body { overscroll-behavior-y: none; overflow-x: clip; }
 .set-sec.open .set-chev { transform: rotate(180deg); }
 .set-sec-body { padding: 0 24px 24px; }
 @media (max-width: 760px) { .set-sec-head { padding: 16px 18px; } .set-sec-body { padding: 0 18px 18px; } .set-sec-head h2 { font-size: 16px; } }
+/* 2.3.2: planning sequence */
+.plan-seq { list-style: none; counter-reset: seq; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.plan-seq li { counter-increment: seq; display: grid; grid-template-columns: 28px 1fr; column-gap: 10px; align-items: center; color: var(--ink-soft); }
+.plan-seq li::before { content: counter(seq); grid-row: span 2; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center;
+  justify-content: center; font-size: 13px; font-weight: 700; background: var(--surface-container); color: var(--ink-soft); }
+.plan-seq li.next { color: var(--ink); }
+.plan-seq li.next::before { background: var(--primary); color: var(--on-primary); }
+.plan-seq li.done::before { content: "✓"; background: var(--data-green-dark, #1f6e5a); color: #fff; }
+.plan-seq li b { font-size: 14px; }

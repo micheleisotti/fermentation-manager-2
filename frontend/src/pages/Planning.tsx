@@ -266,7 +266,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
     { id: "general", label: "General", ok: !!d.name.trim() },
     { id: "medium", label: "Medium and buffer", ok: d.medium_id != null },
     { id: "control", label: "Control", sub: `${nCh} channel${nCh === 1 ? "" : "s"}` },
-    { id: "rules", label: "Rules", sub: "from 2.4" },
+    { id: "rules", label: "Rules", sub: "coming soon" },
     { id: "notes", label: "Notes" },
     { id: "parallel", label: "Parallel run" },
     { id: "ready", label: "Ready?" },
@@ -296,7 +296,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
           {tplName && <span className="xs muted">plan started from this template</span>}
           <span style={{ flex: 1 }} />
           {existing && <button className="btn outlined" onClick={saveTemplate} disabled={dirty} title={dirty ? "Save the plan first" : ""}>Save as template</button>}
-          <button className={existing ? "btn outlined" : "btn filled"} onClick={save} disabled={!!existing && !dirty}>{existing ? "Save plan" : "Create"}</button>
+          <button className={existing ? "btn outlined" : "btn filled"} onClick={save} disabled={!!existing && !dirty}>{existing ? "Save plan" : "Create plan"}</button>
           {existing && <button className="btn filled" disabled={dirty || !hasValues(d.plan_params) || !check.data?.reachable} onClick={loadToController}
             title={!check.data?.reachable ? "Controller off or not reachable" : dirty ? "Save the plan first" : ""}>Check and load to controller</button>}
         </div>
@@ -398,6 +398,8 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
             </div>
           </section>
 
+          {!existing && <div className="banner small" role="note" style={{ background: "var(--surface-container)" }}>
+            <Icon name="info" size={18} />Choose the profile now: you load it on the controller after creating the plan (or later, when preparing).</div>}
           <ControlSection d={d} set={set} profiles={profiles.data ?? []} profile={profile} reactor={liveR} loopCfg={loopCfg.data}
             changed={!!existing?.profile_changed && existing.profile_id === d.profile_id && !dirty} onSaveProfile={saveAsProfile} />
           {existing && Object.entries(check.data?.assignment_differences ?? {}).map(([loop, m]) => (
@@ -469,6 +471,15 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
 
           <section className="card" id="ready" aria-labelledby="rd">
             <h2 id="rd" style={{ fontSize: 18 }}>Ready for fermentation?</h2>
+            <ol className="plan-seq">
+              <li className={existing && !dirty ? "done" : "next"}>
+                <b>{existing ? (dirty ? "Save the changes" : "Plan created") : "Create plan"}</b>
+                <span className="xs muted">{existing ? (dirty ? "Save plan, above" : existing.code) : "Create plan, above: only a name is needed"}</span></li>
+              <li className={existing && !dirty && check.data?.reachable && hasValues(d.plan_params) && mismatches.length === 0 ? "done" : existing && !dirty ? "next" : ""}>
+                <b>Load to controller</b>
+                <span className="xs muted">{!hasValues(d.plan_params) ? "No profile values: nothing to load" : check.data?.reachable ? (mismatches.length ? "Check and load to controller, above — or later, when preparing" : "Controller matches the plan") : "When the controller is on: now or when preparing"}</span></li>
+              <li className={existing && !dirty ? "next" : ""}><b>Go to fermentation</b><span className="xs muted">Live page; start the run after inoculation</span></li>
+            </ol>
             {ready.map((r) => (
               <span key={r.text} className="row small" style={{ gap: 10, flexWrap: "nowrap" }}>
                 <Icon name={r.ok ? "check" : "warn"} size={18} color={r.ok ? "#1f6e5a" : r.warn ? "#8a5a00" : "#b30020"} width={2.2} />{r.text}

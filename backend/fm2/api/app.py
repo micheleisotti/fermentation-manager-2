@@ -2740,6 +2740,38 @@ def set_role(uid: int, body: S.RoleIn, request: Request, db: Session = Depends(g
     return _user_out(u, db)
 
 
+DELETED_AUTHOR = "deleted by admin"
+
+
+@router.delete("/users/{uid}")
+def delete_user(uid: int, request: Request, db: Session = Depends(get_db)):
+    """
+    Administrator only. The user disappears; on everything they wrote (experiments, profiles, events, measures...)
+    the author becomes "deleted by admin". Not Guest, not yourself, not the last administrator.
+    """
+    require_role(request, db, "admin")
+    u = _404(db.get(User, uid))
+    me_ = current_user(request, db)
+    if u.name == GUEST_NAME:
+        raise HTTPException(422, "Guest cannot be deleted.")
+    if me_ is not None and me_.id == u.id:
+        raise HTTPException(409, "You cannot delete yourself: ask another administrator.")
+    if u.role == "admin" and db.scalar(select(func.count()).select_from(User).where(
+            User.role == "admin", User.archived.is_(False))) <= 1:
+        raise HTTPException(409, "This is the last administrator and cannot be deleted.")
+    name, renamed = u.name, 0
+    for table in Base.metadata.sorted_tables:
+        if "author" in table.c and table.name != User.__tablename__:
+            renamed += db.execute(table.update().where(table.c.author == name).values(author=DELETED_AUTHOR)).rowcount or 0
+    db.delete(u)
+    by = who(request, db)
+    log.info("user %s deleted by %s (%d records re-attributed)", name, by, renamed)
+    db.add(Event(experiment_id=None, reactor_id="-", kind="user_deleted", severity="info",
+                 message=f"User {name} deleted (by {by}); their records now show \"{DELETED_AUTHOR}\""))
+    db.flush()
+    return {"deleted": uid, "records": renamed}
+
+
 @router.put("/users/{uid}")
 def update_user(uid: int, body: S.UserPatch, request: Request, db: Session = Depends(get_db)):
     """Rename, set/change/remove the PIN or archive. A user with a PIN can be changed only when signed in as them."""
