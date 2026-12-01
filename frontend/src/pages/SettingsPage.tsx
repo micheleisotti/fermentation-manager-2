@@ -340,7 +340,8 @@ export function SettingsPage() {
             </fieldset>
           </Section>
 
-          <Section id="alerts" title="Notifications" sub="Every event is always stored and shown in the app; here you choose which ones are also sent to your phone.">
+          <Section id="alerts" title="Notifications" sub="Every event is always stored and shown in the app; here you choose which ones are also sent to your phone or computer.">
+            <PushThisDevice />
             <div className="stack" style={{ gap: 6 }}>
               <span className="xs muted" id="ch-label">Channel</span>
               <div className="segmented" role="radiogroup" aria-labelledby="ch-label" style={{ height: 40, maxWidth: 560 }}>
@@ -348,7 +349,6 @@ export function SettingsPage() {
                   <button key={k} role="radio" aria-checked={n.channel === k} className={n.channel === k ? "on" : ""} style={{ flex: "1 1 0" }}
                     onClick={() => notif.edit((x) => { x.channel = k; })}>{label}</button>
                 ))}
-                <button role="radio" aria-checked={false} disabled style={{ flex: "1 1 0", opacity: 0.5 }} title="Needs HTTPS on the private network: later">App push · later</button>
               </div>
             </div>
             {n.channel === "ntfy" && (
@@ -783,5 +783,111 @@ function UpdatesSection() {
       {st?.state === "running" && <span className="xs muted">An update is in progress (started by {st.by}).</span>}
       <span className="xs muted">Updates are refused while an experiment is preparing or fermenting. If the new version does not start, FM2 goes back to the previous one by itself.</span>
     </>
+  );
+}
+
+
+function b64ToBytes(b64: string): ArrayBuffer {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out.buffer;
+}
+
+function deviceGuess(): string {
+  const ua = navigator.userAgent;
+  const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iPhone" : /Windows/.test(ua) ? "Windows" : /Mac/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "Device";
+  const br = /Edg\//.test(ua) ? "Edge" : /Firefox/.test(ua) ? "Firefox" : /Chrome/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "";
+  return br ? `${os} · ${br}` : os;
+}
+
+/** Settings › Notifications › This device (2.3.2): push notifications to the app, with the steps for each system. */
+function PushThisDevice() {
+  const info = usePolling(() => api.pushInfo(), 60_000, []);
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad/.test(ua);
+  const standalone = window.matchMedia("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
+  const supported = window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const [sub, setSub] = useState<PushSubscription | null>(null);
+  const [perm, setPerm] = useState<string>(typeof Notification !== "undefined" ? Notification.permission : "unsupported");
+  const [label, setLabel] = useState(deviceGuess());
+  const [alertsOnly, setAlertsOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: string; text: string } | null>(null);
+  const [help, setHelp] = useState(false);
+  useEffect(() => {
+    if (!supported) return;
+    navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then(setSub).catch(() => undefined);
+  }, [supported]);
+  const enable = async () => {
+    if (!info.data) return;
+    setBusy(true); setMsg(null);
+    try {
+      const p = await Notification.requestPermission(); setPerm(p);
+      if (p !== "granted") { setHelp(true); throw new Error("Notifications are blocked for this site: allow them (see the steps below) and try again."); }
+      const reg = await navigator.serviceWorker.ready;
+      const s = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(info.data.public_key) });
+      await api.pushSubscribe(s.toJSON(), label.trim() || deviceGuess(), alertsOnly);
+      setSub(s); info.refresh();
+      setMsg({ kind: "good", text: "Notifications are on for this device. Send a test to check." });
+    } catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); }
+    finally { setBusy(false); }
+  };
+  const disable = async () => {
+    if (!sub) return;
+    setBusy(true);
+    try { await api.pushUnsubscribe({ endpoint: sub.endpoint }); await sub.unsubscribe(); setSub(null); info.refresh(); setMsg({ kind: "good", text: "Notifications are off for this device." }); }
+    catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="card push-box stack" style={{ gap: 10 }}>
+      <span className="row between" style={{ gap: 8 }}>
+        <b>App notifications on this device</b>
+        <span className={`run-chip ${sub ? "ok" : ""}`}><span className={`dot ${sub ? "ok" : "idle"}`} />{sub ? "On" : "Off"}</span>
+      </span>
+      {!supported ? (
+        <span className="small">{ios && !standalone
+          ? <>On iPhone, notifications work only in the app added to the Home screen: open FM2 in Safari, tap Share › <b>Add to Home Screen</b>, open it from its icon and come back here.</>
+          : !window.isSecureContext ? <>This page is not on HTTPS: open FM2 with its secure address (Settings › Remote access) or on the lab PC.</>
+          : <>This browser does not support app notifications: use Chrome, Edge, Firefox or Safari (iPhone: app on the Home screen).</>}</span>
+      ) : sub ? (
+        <span className="row" style={{ gap: 8 }}>
+          <button className="btn tonal" disabled={busy} onClick={async () => { try { await api.pushTest(); setMsg({ kind: "good", text: "Test sent: it should appear within a few seconds." }); } catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); } }}>Send a test</button>
+          <button className="btn text" disabled={busy} onClick={disable}>Turn off on this device</button>
+        </span>
+      ) : (
+        <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
+          <label className="field" style={{ flex: "1 1 200px" }}><span>Device name</span>
+            <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={80} /></label>
+          <label className="row small" style={{ gap: 6, height: 44 }}><input type="checkbox" checked={alertsOnly} onChange={(e) => setAlertsOnly(e.target.checked)} />Alerts only</label>
+          <button className="btn filled" disabled={busy || !info.data} onClick={enable}>Turn on</button>
+        </div>
+      )}
+      {perm === "denied" && <span className="xs" style={{ color: "var(--alert-text)" }}>Notifications are blocked for this site in the browser or system settings.</span>}
+      {msg && <div className={`banner ${msg.kind} small`}>{msg.text}</div>}
+      <button className="btn text small" style={{ alignSelf: "flex-start", padding: 0 }} aria-expanded={help} onClick={() => setHelp(!help)}>
+        {help ? "Hide the steps" : "How to turn them on (Android, iPhone, computer)"}</button>
+      {help && (
+        <div className="stack small push-help" style={{ gap: 8 }}>
+          <span><b>Android</b> — in Chrome (or the installed app) press <b>Turn on</b> and choose <b>Allow</b>. If nothing is asked: Chrome › ⋮ › Settings › Site settings › Notifications › allow this address; in Android settings › Apps › Chrome (or FM2) › Notifications must be on.</span>
+          <span><b>iPhone / iPad</b> (iOS 16.4 or later) — in Safari: Share › <b>Add to Home Screen</b>; open FM2 from the new icon, come here, <b>Turn on</b>, <b>Allow</b>. They then appear like those of any app (Settings › Notifications › FM2).</span>
+          <span><b>Computer</b> (Chrome, Edge, Firefox) — <b>Turn on</b>, then <b>Allow</b> in the box near the address bar. Notifications arrive while the browser is running (also in the background). Windows: Settings › System › Notifications › the browser must be allowed; Mac: System Settings › Notifications › the browser.</span>
+          <span className="muted">Each device is registered once. Which events are sent is the same list as below; "Alerts only" limits this device to alerts. The lab PC needs internet to send them.</span>
+        </div>
+      )}
+      {(info.data?.devices.length ?? 0) > 0 && (
+        <div className="stack" style={{ gap: 4 }}>
+          <span className="xs muted">Devices receiving notifications</span>
+          {info.data!.devices.map((d) => (
+            <span key={d.id} className="row between small" style={{ gap: 8 }}>
+              <span>{d.label} <span className="xs muted">· {d.user}{d.alerts_only ? " · alerts only" : ""}{d.last_error ? ` · last error: ${d.last_error}` : ""}</span></span>
+              <button className="btn text small" onClick={async () => { await api.pushUnsubscribe({ id: d.id }); info.refresh(); }}>Remove</button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

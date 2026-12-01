@@ -220,7 +220,14 @@ export interface UpdateInfo {
   status: { state: string; ref?: string; by?: string; from?: string; to?: string; message?: string; rolled_back?: boolean; finished?: string } | null;
 }
 
+export interface PushDevice { id: string; label: string; user: string; alerts_only: boolean; added: string; last_error: string | null }
+
 export const api = {
+  pushInfo: () => req<{ public_key: string; devices: PushDevice[] }>("/push"),
+  pushSubscribe: (subscription: PushSubscriptionJSON, label: string, alerts_only: boolean) =>
+    req<PushDevice>("/push/subscribe", { method: "POST", body: JSON.stringify({ subscription, label, alerts_only }) }),
+  pushUnsubscribe: (b: { id?: string; endpoint?: string }) => req<{ removed: boolean }>("/push/unsubscribe", { method: "POST", body: JSON.stringify(b) }),
+  pushTest: (id?: string) => req<{ sent: number; errors: string[] }>("/push/test", { method: "POST", body: JSON.stringify({ id }) }),
   updateInfo: (check = false) => req<UpdateInfo>(`/system/update${check ? "?check=true" : ""}`),
   updateNow: () => req<{ started: boolean; to: string }>("/system/update", { method: "POST" }),
   health: () => req<{ status: string; version: string }>("/health"),

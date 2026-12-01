@@ -51,6 +51,7 @@ from ..services import commands
 from .. import users as users_mod
 from ..models import GUEST_NAME, User, utcnow
 from ..updates import Updates, newer
+from ..webpush import PushStore
 from . import schemas as S
 
 
@@ -84,7 +85,8 @@ def create_app(settings: Settings, drivers: Optional[dict[str, ControllerDriver]
                 except ValueError as ex:
                     log.error("bioreactor %s: %s", r["id"], ex)
     app_settings = AppSettings(sessions)
-    notifier = Notifier(app_settings)
+    push = PushStore(Path(settings.data_dir))
+    notifier = Notifier(app_settings, push=push)
     acq = Acquisition(drivers, sessions, settings.sampling_interval_s, clock=clock,
                       alert_params=app_settings.alert_params(), notifier=notifier,
                       intervals={r["id"]: r["interval_s"] for r in reactors if r["id"] in drivers})
@@ -138,6 +140,7 @@ def create_app(settings: Settings, drivers: Optional[dict[str, ControllerDriver]
     app.state.app_settings, app.state.notifier, app.state.backups = app_settings, notifier, backups
     app.state.manual = manual
     app.state.updates = updates
+    app.state.push = push
     app.state.auth_secret = users_mod.load_secret(db_file.parent / "auth-secret.txt")
     app.state.pin_throttle = users_mod.Throttle()
     @app.middleware("http")
@@ -292,6 +295,9 @@ ROLE_RULES: list[tuple[str, str, Optional[str]]] = [
     ("ANY", r"^/api/bioreactors", "admin"),
     ("DELETE", r"^/api/experiments/\d+$", "admin"),
     ("POST", r"^/api/reactors/[^/]+/loop-assignment$", "admin"),
+    ("DELETE", r"^/api/users/\d+$", "admin"),
+    ("ANY", r"^/api/push", None),                         # any user (observers too) can get notifications on a device
+    ("POST", r"^/api/system/update$", "admin"),
 ]
 
 
@@ -2946,6 +2952,41 @@ def put_settings(section: str, body: dict, request: Request):
     except SettingsError as ex:
         raise HTTPException(422, str(ex))
     return request.app.state.app_settings.public()[section]
+
+
+# --- web push (2.3.2): notifications on this device ----------------------------------------------
+
+@router.get("/push")
+def push_info(request: Request):
+    p: PushStore = request.app.state.push
+    return {"public_key": p.public_key(),
+            "devices": [{k: d.get(k) for k in ("id", "label", "user", "alerts_only", "added", "last_error")} for d in p.all()]}
+
+
+@router.post("/push/subscribe")
+def push_subscribe(body: dict, request: Request, db: Session = Depends(get_db)):
+    p: PushStore = request.app.state.push
+    try:
+        row = p.add(body.get("subscription") or {}, str(body.get("label") or ""), who(request, db), bool(body.get("alerts_only")))
+    except ValueError as ex:
+        raise HTTPException(422, str(ex))
+    return {k: row[k] for k in ("id", "label", "user", "alerts_only", "added")}
+
+
+@router.post("/push/unsubscribe")
+def push_unsubscribe(body: dict, request: Request):
+    """Remove a device by id (from the list) or by endpoint (this device, when it turns notifications off)."""
+    p: PushStore = request.app.state.push
+    return {"removed": p.remove(sid=body.get("id"), endpoint=body.get("endpoint"))}
+
+
+@router.post("/push/test")
+def push_test(body: dict, request: Request):
+    p: PushStore = request.app.state.push
+    sent, errors = p.send("FM2 test", "Notifications work on this device.", "good", "/settings#alerts", only=body.get("id"))
+    if not sent:
+        raise HTTPException(502, "; ".join(errors) or "no device registered")
+    return {"sent": sent, "errors": errors}
 
 
 @router.post("/settings/notifications/test")

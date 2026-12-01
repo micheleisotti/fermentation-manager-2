@@ -761,3 +761,5 @@ html, body { overscroll-behavior-y: none; overflow-x: clip; }
 .nav-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--data-green-dark, #1f6e5a); margin-left: 6px; display: inline-block; }
 .rail .ind { position: relative; }
 .rail .ind .nav-dot { position: absolute; top: 2px; right: 10px; margin: 0; }
+.push-box { background: var(--surface-container); box-shadow: none; padding: 14px 16px; }
+.push-help span { line-height: 1.45; }
