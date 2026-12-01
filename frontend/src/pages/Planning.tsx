@@ -5,6 +5,7 @@ import { api, type Experiment, type ExperimentDraft, type LiveReactor, type Loop
 import { usePolling } from "../hooks";
 import { Icon, StatusChip } from "../components/ui";
 import { DeleteExperiment } from "../components/DeleteExperiment";
+import { DialogX } from "../components/SidePanels";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -304,6 +305,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
       {pickTemplate && (
         <div className="scrim" onMouseDown={(x) => { if (x.target === x.currentTarget) setPickTemplate(false); }}>
           <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="tpl-t" style={{ width: "min(560px, 100vw)" }}>
+<DialogX onClick={() => setPickTemplate(false)} />
             <h2 id="tpl-t" style={{ fontSize: 20 }}>New experiment from a template</h2>
             {(templates.data ?? []).length === 0 && <span className="small muted">No templates yet: save a plan as template from its planning page.</span>}
             <div className="stack" style={{ gap: 8 }}>
@@ -364,6 +366,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
             return (
               <div className="scrim" onMouseDown={(x) => { if (x.target === x.currentTarget) setNotice(null); }}>
                 <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="ch-t" aria-describedby="ch-d">
+<DialogX onClick={() => setNotice(null)} />
                   <h2 id="ch-t" style={{ fontSize: 22, fontWeight: 500, margin: 0 }}>{label}: check the controller</h2>
                   <div className="banner warn" id="ch-d"><Icon name="warn" color="#8a5a00" size={20} />
                     <span className="stack" style={{ gap: 4 }}>

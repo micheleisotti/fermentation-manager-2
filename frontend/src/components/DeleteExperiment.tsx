@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, type Experiment } from "../api";
 import { Icon } from "./ui";
+import { DialogX } from "./SidePanels";
 
 /** "Delete experiment" button + confirmation dialog that asks to type the experiment code. */
 export function DeleteExperiment({ e, startOpen = false, onClosed }: { e: Experiment; startOpen?: boolean; onClosed?: () => void }) {
@@ -26,6 +27,7 @@ export function DeleteExperiment({ e, startOpen = false, onClosed }: { e: Experi
       {open && (
         <div className="scrim" onClick={(x) => { if (x.target === x.currentTarget) setOpen(false); }}>
           <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="del-t">
+<DialogX onClick={() => setOpen(false)} />
             <h2 id="del-t" style={{ fontSize: 22, fontWeight: 500, margin: 0 }}>Delete <span className="mono">{e.code}</span>?</h2>
             <div className="banner warn"><Icon name="warn" color="#8a5a00" size={20} />
               <span>This permanently deletes the experiment and all its data: controller readings, manual measurements and their

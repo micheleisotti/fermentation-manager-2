@@ -12,18 +12,6 @@ import { getTheme, setTheme, type Theme } from "../theme";
 
 // Order (13 Nov 2026): loop control right after the bioreactors; notifications and remote access together
 // (both are about reaching the lab from outside); appearance last before the credits.
-const SECTIONS = [
-  { id: "users", label: "Users" },
-  { id: "bioreactors", label: "Bioreactors & probes" },
-  { id: "loops", label: "Loop control" },
-  { id: "alerts", label: "Notifications" },
-  { id: "remote", label: "Remote access" },
-  { id: "backup", label: "Data and backup" },
-  { id: "appearance", label: "Appearance" },
-  { id: "manual", label: "Manual" },
-  { id: "cite", label: "How to cite" },
-  { id: "credits", label: "Credits and license" },
-];
 
 function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
@@ -33,14 +21,24 @@ function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
   );
 }
 
+/** A settings section: closed by default, opens on tap; #id in the address opens it (links from elsewhere). */
 function Section({ id, title, sub, children }: { id: string; title: string; sub?: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(() => window.location.hash === `#${id}`);
+  useEffect(() => {
+    const f = () => { if (window.location.hash === `#${id}`) { setOpen(true); document.getElementById(id)?.scrollIntoView({ block: "start" }); } };
+    window.addEventListener("hashchange", f);
+    return () => window.removeEventListener("hashchange", f);
+  }, [id]);
   return (
-    <section id={id} className="card" aria-labelledby={`h-${id}`} style={{ padding: 24, gap: 16, scrollMarginTop: 16 }}>
-      <div className="stack" style={{ gap: 2 }}>
-        <h2 id={`h-${id}`} style={{ fontSize: 20, fontWeight: 500, margin: 0 }}>{title}</h2>
-        {sub && <span className="small muted">{sub}</span>}
-      </div>
-      {children}
+    <section id={id} className={`card set-sec ${open ? "open" : ""}`} aria-labelledby={`h-${id}`} style={{ scrollMarginTop: 16 }}>
+      <button className="set-sec-head" aria-expanded={open} aria-controls={`b-${id}`} onClick={() => setOpen(!open)}>
+        <span className="stack" style={{ gap: 2, minWidth: 0 }}>
+          <h2 id={`h-${id}`}>{title}</h2>
+          {sub && open && <span className="small muted">{sub}</span>}
+        </span>
+        <span className="set-chev"><Icon name="chevron" size={20} /></span>
+      </button>
+      {open && <div className="stack set-sec-body" id={`b-${id}`} style={{ gap: 16 }}>{children}</div>}
     </section>
   );
 }
@@ -293,10 +291,7 @@ export function SettingsPage() {
     <>
       <h1 className="display">Settings</h1>
       <div className="row" style={{ gap: 24, alignItems: "flex-start", flexWrap: "wrap" }}>
-        <nav aria-label="Settings sections" className="settings-nav">
-          {SECTIONS.map((x) => <a key={x.id} href={`#${x.id}`}>{x.label}</a>)}
-        </nav>
-        <div className="stack" style={{ flex: "999 1 640px", minWidth: 0, gap: 24 }}>
+        <div className="stack settings-list" style={{ flex: "1 1 640px", minWidth: 0, maxWidth: 920, gap: 10 }}>
 
           <UsersSection />
 

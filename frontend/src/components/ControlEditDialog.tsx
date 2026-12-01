@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type CommandResult, type Snapshot } from "../api";
 import { Icon } from "./ui";
+import { DialogX } from "./SidePanels";
 
 const META: Record<string, { label: string; unit: string; digits: number; sp: keyof Snapshot; lo?: keyof Snapshot; hi?: keyof Snapshot }> = {
   ph: { label: "pH", unit: "", digits: 2, sp: "ph_setpoint", lo: "ph_low_limit", hi: "ph_high_limit" },
@@ -57,6 +58,7 @@ export function ControlEditDialog({ reactor, parameter, snapshot, remote, onClos
   return (
     <div className="scrim side" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(!!results); }}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="ce-title">
+<DialogX disabled={busy} onClick={() => onClose(!!results)} />
         <h2 id="ce-title">{m.label} · <span className="mono">{reactor}</span></h2>
         {!results ? (
           <>

@@ -8,6 +8,56 @@ import { usePolling } from "../hooks";
 import { LoopCards } from "./LoopCards";
 import { Icon } from "./ui";
 
+/** Round close button in the top-right corner of a dialog or sheet. */
+export function DialogX({ onClick, disabled = false }: { onClick: () => void; disabled?: boolean }) {
+  return <button className="btn icon text dialog-x" aria-label="Close" disabled={disabled} onClick={onClick}><Icon name="close" /></button>;
+}
+
+/**
+ * Phones: every dialog opens as a bottom sheet. Drag its top strip (the grab bar) down to close it,
+ * up to expand it. Installed once in the Shell; closing presses the sheet's own Close button, so the
+ * dialog's rules (e.g. busy) still apply.
+ */
+export function useSheetDrag() {
+  useEffect(() => {
+    let sheet: HTMLElement | null = null, y0 = 0, dy = 0;
+    const phone = () => window.matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)").matches;
+    const start = (e: TouchEvent) => {
+      if (!phone() || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const d = (e.target as HTMLElement).closest?.(".scrim > .dialog") as HTMLElement | null;
+      if (!d || t.clientY - d.getBoundingClientRect().top > 34) return;   // only the grab strip at the top
+      if ((e.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+      sheet = d; y0 = t.clientY; dy = 0; d.style.transition = "none";
+    };
+    const move = (e: TouchEvent) => {
+      if (!sheet) return;
+      e.preventDefault();                       // the sheet moves, the page and the sheet's content don't scroll
+      dy = e.touches[0].clientY - y0;
+      sheet.style.transform = dy > 0 ? `translateY(${dy}px)` : "";
+      if (dy < -40) sheet.classList.add("expanded");
+    };
+    const end = () => {
+      if (!sheet) return;
+      const d = sheet; sheet = null;
+      d.style.transition = "transform .18s ease"; d.style.transform = "";
+      if (dy > 90) {
+        const x = d.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
+        if (x && !x.disabled) x.click();
+        else d.parentElement?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      }
+    };
+    document.addEventListener("touchstart", start, { passive: true });
+    document.addEventListener("touchmove", move, { passive: false });
+    document.addEventListener("touchend", end);
+    document.addEventListener("touchcancel", end);
+    return () => {
+      document.removeEventListener("touchstart", start); document.removeEventListener("touchmove", move);
+      document.removeEventListener("touchend", end); document.removeEventListener("touchcancel", end);
+    };
+  }, []);
+}
+
 export function SidePanel({ title, sub, onClose, busy = false, children }:
   { title: ReactNode; sub?: ReactNode; onClose: () => void; busy?: boolean; children: ReactNode }) {
   return (

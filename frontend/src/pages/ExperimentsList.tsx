@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, type Experiment, type Status } from "../api";
 import { usePolling } from "../hooks";
 import { ExpName, Icon, StatusChip } from "../components/ui";
+import { DialogX } from "../components/SidePanels";
 
 const FILTERS: { key: Status | "all"; label: string }[] = [
   { key: "all", label: "All" }, { key: "planned", label: "Planned" }, { key: "fermenting", label: "Fermenting" },
@@ -79,7 +80,13 @@ export function ExperimentsList() {
         <Link className="btn filled" to="/experiments/new"><Icon name="plus" size={18} />Plan experiment</Link>
       </div>
       <div className="row between">
-        <div className="row" role="group" aria-label="Filter by status" style={{ gap: 8 }}>
+        <label className="field only-phone filter-select">
+          <span className="sr-only">Filter by status</span>
+          <select value={filter} onChange={(e) => setFilter(e.target.value as Status | "all")}>
+            {FILTERS.map((f) => <option key={f.key} value={f.key}>{f.label} · {count(f.key)}</option>)}
+          </select>
+        </label>
+        <div className="row only-wide" role="group" aria-label="Filter by status" style={{ gap: 8 }}>
           {FILTERS.map((f) => (
             <button key={f.key} className={`chip ${filter === f.key ? "on" : ""}`} aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}>
               {filter === f.key && <Icon name="check" size={16} width={2.2} />}{f.label} · {count(f.key)}
@@ -145,6 +152,7 @@ export function EndExperimentButton({ e, onDone, compact = false, danger = false
       {open && (
         <div className="scrim" onMouseDown={(x) => { if (x.target === x.currentTarget && !busy) setOpen(false); }}>
           <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="end-title" style={{ width: "min(520px, 100vw)" }}>
+<DialogX disabled={busy} onClick={() => setOpen(false)} />
             <h2 id="end-title" style={{ fontSize: 20 }}>End {e.code}?</h2>
             <span className="small muted">Recording stops now. The controller keeps running as it is: stop the loops on the controller if needed.</span>
             {loopsOn && loopsOn.length > 0 && (
@@ -216,6 +224,7 @@ export function StartExperimentButton({ e, onDone, compact = false }: { e: Exper
       {open && (
         <div className="scrim" onMouseDown={(x) => { if (x.target === x.currentTarget && !busy) setOpen(false); }}>
           <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="pre-title" aria-describedby="pre-d" style={{ width: "min(520px, 100vw)" }}>
+<DialogX disabled={busy} onClick={() => setOpen(false)} />
             <h2 id="pre-title" style={{ fontSize: 20 }}>Start {e.code}?</h2>
             <div className="banner warn" id="pre-d"><Icon name="warn" color="#8a5a00" size={20} />
               <span>Check basic operations on the bioreactor controller: <b>{probes} probe calibration</b>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type CommandResult, type Snapshot } from "../api";
 import { Icon } from "./ui";
+import { DialogX } from "./SidePanels";
 
 const META: Record<string, { label: string; unit: string; digits: number; lo: keyof Snapshot; hi: keyof Snapshot; sp: keyof Snapshot }> = {
   ph: { label: "pH", unit: "", digits: 2, lo: "ph_low_limit", hi: "ph_high_limit", sp: "ph_setpoint" },
@@ -41,6 +42,7 @@ export function LimitsDialog({ reactor, parameter, snapshot, remote, onClose }:
   return (
     <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(!!results); }}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="lim-title">
+<DialogX onClick={() => onClose(!!results)} />
         <h2 id="lim-title">{m.label} process limits · <span className="mono">{reactor}</span></h2>
         {!results ? (
           <>

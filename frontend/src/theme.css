@@ -715,3 +715,32 @@ html, body { overscroll-behavior-y: none; overflow-x: clip; }
 .live-dot, .run-chip.ok .dot { animation: fm2-pulse 1.6s ease-in-out infinite; }
 @keyframes fm2-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
 @media (prefers-reduced-motion: reduce) { .live-dot, .run-chip.ok .dot { animation: none; } }
+
+/* ---- 2.3.2: sheets with a working grab bar, darker backdrop, close button everywhere ---- */
+.dialog { position: relative; }
+.dialog-x { position: absolute; top: 12px; right: 12px; z-index: 2; }
+.dialog:has(> .dialog-x) > h2:first-of-type { padding-right: 44px; }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .scrim, .scrim.side { background: rgba(20, 24, 45, .55); }
+  .scrim > .dialog::before, .scrim.side > .dialog::before { width: 44px; height: 5px; margin-left: -22px; top: 9px; background: #b9bcc6; }
+  .scrim > .dialog.expanded, .scrim.side > .dialog.expanded { max-height: 96vh; }
+  .dialog-x { top: 16px; right: 14px; }
+}
+.only-phone { display: none !important; }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .only-phone { display: flex !important; }
+  .only-wide { display: none !important; }
+  .filter-select { width: 100%; }
+  .filter-select select { height: 44px; border-radius: 22px; padding: 0 16px; font-weight: 600; background: var(--surface); }
+}
+/* 2.3.2: Settings as a list of sections that open on tap (desktop and phone) */
+.set-sec { padding: 0 !important; gap: 0 !important; }
+.set-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 18px 24px; border: 0;
+  background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; border-radius: inherit; }
+.set-sec-head h2 { font-size: 18px; font-weight: 500; margin: 0; }
+.set-sec-head:hover { background: var(--surface-dim); }
+.set-chev { transition: transform .15s ease; flex: 0 0 auto; color: var(--ink-soft); }
+.set-chev { display: flex; }
+.set-sec.open .set-chev { transform: rotate(180deg); }
+.set-sec-body { padding: 0 24px 24px; }
+@media (max-width: 760px) { .set-sec-head { padding: 16px 18px; } .set-sec-body { padding: 0 18px 18px; } .set-sec-head h2 { font-size: 16px; } }

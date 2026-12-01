@@ -5,7 +5,9 @@
  * observer): the server enforces it once an administrator exists; the UI only hides what is not allowed.
  * When the lab PC cannot be reached the cached interface shows "Lab PC not reachable" and retries.
  */
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { PHONE_QUERY, useMediaQuery } from "../hooks";
+import { SidePanel } from "./SidePanels";
 import { api, setToken, type UserInfo } from "../api";
 import { Icon } from "./ui";
 import wordmark from "../assets/wordmark.svg";
@@ -149,22 +151,36 @@ const ROLE_LABEL: Record<Role, string> = { admin: "Administrator", operator: "Op
 export function UserButton({ wide = false }: { wide?: boolean }) {
   const ctx = useUser();
   const [open, setOpen] = useState(false);
+  const phone = useMediaQuery(PHONE_QUERY);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open || phone) return;
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [open, phone]);
   if (!ctx) return null;
   const level = ctx.adminsExist ? ROLE_LABEL[ctx.role] : "levels not active";
+  const switchUser = () => { setOpen(false); ctx.switchUser(); };
   return (
-    <div className={wide ? "user-btn-wrap wide" : "user-btn-wrap"}>
+    <div className={wide ? "user-btn-wrap wide" : "user-btn-wrap"} ref={ref}>
       <button className={wide ? "user-btn wide" : "user-btn"} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} title={`Signed in as ${ctx.user.name}`}>
         <span className="avatar">{ctx.user.guest ? "G" : initials(ctx.user.name)}</span>
         {wide ? <span className="stack" style={{ gap: 0, alignItems: "flex-start", minWidth: 0 }}>
           <span className="small user-btn-name">{ctx.user.name}</span><span className="xs muted">{level}</span></span>
           : <span className="xs user-btn-name">{ctx.user.name}</span>}
       </button>
-      {open && (
+      {open && (phone ? (
+        <SidePanel title={ctx.user.name} sub={level} onClose={() => setOpen(false)}>
+          <button className="btn outlined" style={{ justifyContent: "center" }} onClick={switchUser}><Icon name="back" />Switch user</button>
+        </SidePanel>
+      ) : (
         <div className="menu user-menu" role="menu">
           <div className="small muted" style={{ padding: "8px 16px" }}>Signed in as <b>{ctx.user.name}</b> · {level}</div>
-          <button role="menuitem" onClick={() => { setOpen(false); ctx.switchUser(); }}><Icon name="back" color="#54565a" />Switch user</button>
+          <button role="menuitem" onClick={switchUser}><Icon name="back" color="#54565a" />Switch user</button>
         </div>
-      )}
+      ))}
     </div>
   );
 }
