@@ -462,14 +462,18 @@ class Ez2ControlDriver(ControllerDriver):
                 if level is not None and (level >= 1 or level < 0):
                     break
                 time.sleep(0.2)
+            self.lock_checked_at = time.monotonic()
             if level is not None and level < 0:
                 # verified 23 Nov 2026: -5 while someone is logged in on the display / web UI
+                if self.locked_since is None:
+                    self.locked_since = time.monotonic()
                 raise DriverError("controller locked: someone is logged in on the controller's display or web UI "
                                   f"(code {int(level)}). Log out there (View) and retry. Nothing was written.")
             if level is None or level < 1:
                 raise DriverError("login refused by the controller (wrong password, or another user is "
                                   "logged in on the display/web UI). Nothing was written.")
             logged_in = True
+            self.locked_since = None
             for address, text, dec, frame in frames:
                 try:
                     self._ws.send(frame)
@@ -494,6 +498,17 @@ class Ez2ControlDriver(ControllerDriver):
                 except Exception:
                     log.warning("%s: logout after write could not be confirmed", self.reactor_id)
             self._drop()
+
+    def probe_login(self) -> Optional[bool]:
+        """Operator login and immediate logout, nothing written (2.3.2 lock banner)."""
+        with self._lock:
+            try:
+                self._logged_in_writes([], wait_readback=False, as_level=1)
+            except DriverError:
+                if self.locked_since is not None:
+                    return True
+                raise
+        return False
 
     def write_setpoint(self, parameter: str, value: float) -> None:
         """

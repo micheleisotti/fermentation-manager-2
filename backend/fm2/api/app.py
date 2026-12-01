@@ -5,6 +5,7 @@ FastAPI application. One service process hosts the API, the acquisition thread a
 
 from __future__ import annotations
 
+import threading
 import time
 import io
 from types import SimpleNamespace
@@ -1336,11 +1337,58 @@ def edit_measurement(mid: int, body: S.MeasurementPatch, request: Request, db: S
 
 # --- live, setpoints, events ------------------------------------------------------------
 
+LOCK_REPROBE_S = 60      # while a reactor is locked by a login on its display, check again at most this often
+LOCK_PROBE_MIN_S = 10    # on-demand checks (opening Loops / Edit / pumps) at most this often
+
+
+def _probe_lock(drv, force: bool = False) -> None:
+    """Re-check a display login in the background (never blocks a request; one probe at a time per driver)."""
+    if getattr(drv, "_lock_probing", False):
+        return
+    last = drv.lock_checked_at
+    gap = LOCK_PROBE_MIN_S if force else LOCK_REPROBE_S
+    if last is not None and time.monotonic() - last < gap:
+        return
+    drv._lock_probing = True
+
+    def run():
+        try:
+            drv.probe_login()
+        except DriverError as ex:
+            log.info("%s: login check: %s", drv.reactor_id, ex)
+        except Exception:
+            log.exception("%s: login check failed", drv.reactor_id)
+        finally:
+            drv._lock_probing = False
+    threading.Thread(target=run, name=f"lock-probe-{drv.reactor_id}", daemon=True).start()
+
+
+def lock_view(drv) -> dict:
+    since = drv.locked_since
+    return {"locked": since is not None, "locked_for_s": None if since is None else round(time.monotonic() - since),
+            "checking": bool(getattr(drv, "_lock_probing", False))}
+
+
+@router.get("/reactors/{rid}/lock")
+def reactor_lock(rid: str, request: Request, check: bool = False):
+    """Is someone logged in on this controller's display (FM2's commands blocked)? check=true: look now."""
+    acq: Acquisition = request.app.state.acq
+    drv = acq.drivers.get(rid)
+    if drv is None:
+        raise HTTPException(404, "Unknown bioreactor")
+    if check:
+        _probe_lock(drv, force=True)
+    return lock_view(drv)
+
+
 @router.get("/reactors/live")
 def reactors_live(request: Request, db: Session = Depends(get_db)):
     acq: Acquisition = request.app.state.acq
     now = now_of(request)
     out = []
+    for drv in acq.drivers.values():
+        if drv.locked_since is not None:
+            _probe_lock(drv)
     names = {r.id: r for r in db.scalars(select(Reactor))}
     order = sorted(acq.live.items(), key=lambda kv: (names[kv[0]].position if kv[0] in names else 99, kv[0]))
     for rid, live in order:
@@ -1353,6 +1401,7 @@ def reactors_live(request: Request, db: Session = Depends(get_db)):
             "online": live.last_error is None and live.last_ok is not None,
             "last_reading_age_s": (now - live.last_ok).total_seconds() if live.last_ok else None,
             "error": live.last_error,
+            "lock": lock_view(acq.drivers[rid]) if rid in acq.drivers else None,
             "snapshot": None if snap is None else {k: v for k, v in snap.__dict__.items()
                                                    if k not in ("ts", "ph_control", "temperature_control")},
             "ph_control": None if snap is None else snap.ph_control.__dict__,

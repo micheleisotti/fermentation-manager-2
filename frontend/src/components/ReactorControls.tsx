@@ -3,6 +3,7 @@ import { api, type Channel, type CountersState, type LiveReactor, type LoopsStat
 import { fmt } from "../hooks";
 import { Icon, THEMED } from "./ui";
 import { ControlEditDialog } from "./ControlEditDialog";
+import { LockBanner } from "./SidePanels";
 import { sidesText } from "../loopText";
 
 const isRemote = () => !["localhost", "127.0.0.1"].includes(location.hostname);
@@ -93,7 +94,7 @@ export function LoopsButton({ reactor, channels, compact = false, dots, trigger 
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ kind: string; text: string } | null>(null);
   const load = async () => { try { setSt(await api.loopsState(reactor)); } catch (x) { setMsg({ kind: "alert", text: (x as Error).message }); } };
-  const show = async () => { setOpen(true); setSt(null); setMsg(null); await load(); };
+  const show = async () => { setOpen(true); setSt(null); setMsg(null); api.reactorLock(reactor, true).catch(() => undefined); await load(); };
   const loops = (st?.loops ?? []).filter((l) => !channels || channels.includes(l.key as Channel) || l.active);
   const switchOne = async (l: SwitchLoop, on: boolean) => {
     if (on && l.also_switches.length && !window.confirm(`Starting ${l.label} also starts the ${l.also_switches.join(", ")} loop on the controller (cascade). Continue?`)) return;
@@ -112,6 +113,7 @@ export function LoopsButton({ reactor, channels, compact = false, dots, trigger 
         {dots.map((on, i) => <i key={i} className={on ? "on" : ""} />)}</span>}</button>}
       {open && (
         <Dialog title={`Control loops on ${reactor}`} busy={!!busy} onClose={() => setOpen(false)}>
+          <LockBanner reactor={reactor} />
           {!st && !msg && <span className="muted small">Reading the controller…</span>}
           {st && !st.reachable && <div className="banner alert small">{reactor} not reachable: {st.message}</div>}
           {st?.reachable && (

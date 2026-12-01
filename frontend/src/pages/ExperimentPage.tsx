@@ -6,7 +6,7 @@ import { baseOption, MANUAL_PREFIX, TREND_VARS, trendsOption, varsFor, type Manu
 import { DataValue, EChart, Icon, Segmented, StatusChip } from "../components/ui";
 import { DeleteExperiment } from "../components/DeleteExperiment";
 import { LoopsButton, ResetCountersButton } from "../components/ReactorControls";
-import { ControllerButton, loopDots, ManualPumpsButton } from "../components/SidePanels";
+import { ControllerButton, LockNote, loopDots, ManualPumpsButton } from "../components/SidePanels";
 import { ControlEditDialog } from "../components/ControlEditDialog";
 import { Planning } from "./Planning";
 import { PhoneFermentation } from "./PhoneExperiment";
@@ -181,6 +181,7 @@ function FermentationView({ e, partner, onChange }: { e: Experiment; partner?: E
     <>
       <div className="sticky-head exp-sticky">
         <Header e={e} partner={partner} name={name} onChange={onChange} />
+        {running && <LockNote lock={r?.lock} name={name} />}
         {e.end_note && <div className={`banner ${e.status === "aborted" ? "alert" : "warn"} small`} role="note">
           <b>{e.status === "aborted" ? "Aborted" : "Ended"}{e.ended_at ? ` ${new Date(e.ended_at).toLocaleString()}` : ""}:</b>&nbsp;{e.end_note}</div>}
         <div className="action-bar">

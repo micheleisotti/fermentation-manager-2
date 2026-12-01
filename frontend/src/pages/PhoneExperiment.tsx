@@ -12,6 +12,7 @@ import { api, type Channel, type EventItem, type Experiment, type Readings } fro
 import { fmt, fmtDuration, usePolling, fmtAge } from "../hooks";
 import { BASE_RATE_VAR, baseOption, phAndRateOption, trendsOption, TREND_VARS, varsFor, type TrendVar } from "../components/charts";
 import { DataValue, EChart, Icon, StatusChip } from "../components/ui";
+import { LockNote } from "../components/SidePanels";
 
 const V = (k: string) => TREND_VARS.find((v) => v.key === k)!;
 const PRESETS: { key: string; label: string; left: TrendVar; right: TrendVar | null; needs: Channel[] }[] = [
@@ -116,6 +117,7 @@ export function PhoneFermentation({ e, partner, onChange }: { e: Experiment; par
           <span className="p-title">{e.name}{e.strain && <> · {e.strain}</>} <span className="p-code mono">{e.code}</span></span>
         </span>
       </header>
+      {running && <LockNote lock={r?.lock} name={name} />}
       <div className="p-row2">
         {running && !preparing && <span className="run-chip ok sm" title="Recording"><span className="dot ok" />{fmtDuration(r?.experiment?.t_h)}</span>}
         {preparing && <span className="run-chip prep sm"><span className="dot prep" />Preparing</span>}

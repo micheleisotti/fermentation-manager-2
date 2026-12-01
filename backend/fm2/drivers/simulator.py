@@ -34,6 +34,23 @@ def _utcnow() -> datetime:
 
 
 class SimulatedController(ControllerDriver):
+    display_login = False      # tests: someone logged in on the (simulated) display
+
+    def probe_login(self) -> Optional[bool]:
+        import time as _t
+        self.lock_checked_at = _t.monotonic()
+        if self.display_login:
+            self.locked_since = self.locked_since or _t.monotonic()
+            return True
+        self.locked_since = None
+        return False
+
+    def _check_display_login(self) -> None:
+        if self.display_login:
+            self.probe_login()
+            raise DriverError("controller locked: someone is logged in on the controller's display or web UI "
+                              "(code -5). Log out there (View) and retry. Nothing was written.")
+
     capabilities = DriverCapabilities(read_values=True, read_limits=True,
                                       write_setpoints=True, write_ph_control=True, write_limits=True)
 
@@ -157,6 +174,7 @@ class SimulatedController(ControllerDriver):
             )
 
     def write_setpoint(self, parameter: str, value: float) -> None:
+        self._check_display_login()
         if parameter not in SETPOINT_PARAMETERS:
             raise DriverError(f"Unknown setpoint '{parameter}'")
         with self._lock:
@@ -164,6 +182,7 @@ class SimulatedController(ControllerDriver):
             self.sp[parameter] = float(value)
 
     def write_limits(self, parameter: str, low, high) -> None:
+        self._check_display_login()
         if parameter not in self.limits:
             raise DriverError(f"no process limits for {parameter!r}")
         lo, hi = self.limits[parameter]
@@ -174,6 +193,7 @@ class SimulatedController(ControllerDriver):
             self.limits[parameter] = (lo, hi)
 
     def write_ph_control(self, control: PhControl) -> None:
+        self._check_display_login()
         with self._lock:
             self.ph_control = control
 
@@ -184,6 +204,7 @@ class SimulatedController(ControllerDriver):
             setattr(self, f"{loop}_control", control)
 
     def write_loop_active(self, loop: str, on: bool) -> None:
+        self._check_display_login()
         if loop not in self.loops_active:
             raise DriverError(f"cannot switch the {loop!r} loop")
         with self._lock:
@@ -194,6 +215,7 @@ class SimulatedController(ControllerDriver):
                     self.loops_active[lp.key] = bool(on)
 
     def reset_dose_counter(self, counter: str) -> None:
+        self._check_display_login()
         attr = {"base": "_base_ml", "acid": "_acid_ml", "antifoam": "_antifoam_ml"}.get(counter)
         if attr is None:
             raise DriverError(f"cannot reset the {counter!r} counter")
@@ -213,11 +235,14 @@ class SimulatedController(ControllerDriver):
         return ManualState(pump_id, names[pump_id], loop_on, loop_on, False, False, self.prime_on.get(pump_id, False), count)
 
     def write_prime(self, pump_id: int, on: bool) -> None:
+        if on:
+            self._check_display_login()
         with self._lock:
             self._advance()
             self.prime_on[pump_id] = bool(on)
 
     def write_loop_assignment(self, loop: str, actuator_id: int, side: int, cascade: bool = False) -> None:
+        self._check_display_login()
         from dataclasses import replace
         if self.loops_active.get(loop):
             raise DriverError(f"the {loop} loop is on: stop it before changing its actuators")
@@ -242,6 +267,7 @@ class SimulatedController(ControllerDriver):
         return default if v is None else v
 
     def write_channel_values(self, channel: str, setpoint, low, high) -> dict:
+        self._check_display_login()
         if channel not in ("do2", "stirrer"):
             raise DriverError(f"no channel values for {channel!r}")
         self.channel_values = getattr(self, "channel_values", {})

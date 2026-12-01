@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type CommandResult, type Snapshot } from "../api";
 import { Icon } from "./ui";
-import { DialogX } from "./SidePanels";
+import { DialogX, LockBanner, useLockCheck } from "./SidePanels";
 
 const META: Record<string, { label: string; unit: string; digits: number; sp: keyof Snapshot; lo?: keyof Snapshot; hi?: keyof Snapshot }> = {
   ph: { label: "pH", unit: "", digits: 2, sp: "ph_setpoint", lo: "ph_low_limit", hi: "ph_high_limit" },
@@ -17,6 +17,7 @@ const str = (v: number | null, d: number) => (v == null ? "" : v.toFixed(d));
  */
 export function ControlEditDialog({ reactor, parameter, snapshot, remote, onClose }:
   { reactor: string; parameter: string; snapshot: Snapshot; remote: boolean; onClose: (changed: boolean) => void }) {
+  useLockCheck(reactor);
   const m = META[parameter];
   const curSp = snapshot[m.sp] as number | null;
   const curLo = m.lo ? (snapshot[m.lo] as number | null) : null, curHi = m.hi ? (snapshot[m.hi] as number | null) : null;
@@ -59,6 +60,7 @@ export function ControlEditDialog({ reactor, parameter, snapshot, remote, onClos
     <div className="scrim side" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(!!results); }}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="ce-title">
 <DialogX disabled={busy} onClick={() => onClose(!!results)} />
+        <LockBanner reactor={reactor} />
         <h2 id="ce-title">{m.label} · <span className="mono">{reactor}</span></h2>
         {!results ? (
           <>

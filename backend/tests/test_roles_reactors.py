@@ -129,3 +129,24 @@ def test_admin_deletes_user_and_records_show_deleted(env):
     assert "Bob" not in [u["name"] for u in c.get("/api/users?include_archived=true").json()]
     assert c.get(f"/api/experiments/{e['id']}").json()["author"] == "deleted by admin"
     assert c.get("/api/auth/me", headers=h_bob).json()["user"] is None
+
+
+def test_display_login_blocks_commands_and_is_reported(env):
+    import time as _t
+    c, clock, app = env
+    drv = app.state.acq.drivers["R1"]
+    assert c.get("/api/reactors/R1/lock").json()["locked"] is False
+    drv.display_login = True
+    r = c.post("/api/reactors/R1/setpoints", json={"parameter": "temperature", "value": 31})
+    assert "logged in" in r.text                     # reported (as a failed command)
+    lock = c.get("/api/reactors/R1/lock").json()
+    assert lock["locked"] is True
+    assert c.get("/api/reactors/live").json()[0]["lock"]["locked"] is True
+    drv.display_login = False
+    drv.lock_checked_at = None                       # next look re-checks (in the background)
+    c.get("/api/reactors/R1/lock?check=true")
+    for _ in range(50):
+        if not c.get("/api/reactors/R1/lock").json()["locked"]:
+            break
+        _t.sleep(0.05)
+    assert c.get("/api/reactors/R1/lock").json()["locked"] is False

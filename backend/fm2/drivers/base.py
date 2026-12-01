@@ -175,6 +175,15 @@ class ManualState:
 class ControllerDriver(ABC):
     reactor_id: str
     capabilities: DriverCapabilities
+    # 2.3.2: someone logged in on the controller's display/web UI blocks FM2's commands (readings go on).
+    # Set by the driver when a login is refused for that reason (monotonic time), cleared on the next good login.
+    locked_since: Optional[float] = None
+    lock_checked_at: Optional[float] = None
+
+    def probe_login(self) -> Optional[bool]:
+        """Log in and out at once to see whether the controller accepts commands now: True = locked,
+        False = free, None = this driver has no logins. Raises DriverError for other problems."""
+        return None
 
     @abstractmethod
     def read(self) -> ControllerSnapshot:

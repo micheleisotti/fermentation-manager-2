@@ -55,8 +55,12 @@ export interface Snapshot {
     "antifoam_cumulative_ml" | "antifoam_pct" | "redox_mv", number>>;
 }
 
+/** 2.3.2: someone logged in on the controller's display or web UI: FM2's commands are blocked (readings go on). */
+export interface LockState { locked: boolean; locked_for_s: number | null; checking: boolean }
+
 export interface LiveReactor {
   reactor_id: string; name?: string; interval_s?: number; online: boolean; last_reading_age_s: number | null; error: string | null;
+  lock?: LockState | null;
   snapshot: Snapshot | null; ph_control: LoopControlState | null;
   temperature_control?: LoopControlState | null;
   experiment: { id: number; code: string; name: string; strain: string; status: Status; t_h: number; parallel_run: string | null; channels: Channel[] } | null;
@@ -208,6 +212,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  reactorLock: (rid: string, check = false) => req<LockState>(`/reactors/${rid}/lock${check ? "?check=true" : ""}`),
   live: () => req<LiveReactor[]>("/reactors/live"),
   experiments: (status?: string) => req<Experiment[]>(`/experiments${status ? `?status=${status}` : ""}`),
   experiment: (id: number) => req<Experiment>(`/experiments/${id}`),
