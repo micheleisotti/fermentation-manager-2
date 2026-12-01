@@ -50,6 +50,7 @@ from ..models import (
 from ..services import commands
 from .. import users as users_mod
 from ..models import GUEST_NAME, User, utcnow
+from ..updates import Updates, newer
 from . import schemas as S
 
 
@@ -106,8 +107,22 @@ def create_app(settings: Settings, drivers: Optional[dict[str, ControllerDriver]
                         severity="info" if why == "released" else "alert", message=msg))
     manual = ManualPumps(acq.drivers, Path(settings.data_dir) / "manual-outputs.json", on_stop=_manual_stopped)
 
+    updates = Updates(Path(settings.data_dir))
+
+    def _report_update() -> None:
+        res = updates.take_result()
+        if not res:
+            return
+        ok = res.get("state") == "done"
+        msg = (f"FM2 updated {res.get('from', '?')} → {res.get('to', '?')} (by {res.get('by', '?')})" if ok else
+               f"FM2 update to {res.get('ref', '?')} failed: {res.get('message', '')}"
+               + (" — back to the previous version" if res.get("rolled_back") else ""))
+        with session_scope(sessions) as s:
+            s.add(Event(experiment_id=None, reactor_id="-", kind="update", severity="good" if ok else "alert", message=msg))
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        _report_update()
         if start_acquisition:
             manual.recover()
             manual.start()
@@ -122,6 +137,7 @@ def create_app(settings: Settings, drivers: Optional[dict[str, ControllerDriver]
     app.state.settings, app.state.sessions, app.state.acq, app.state.clock = settings, sessions, acq, clock
     app.state.app_settings, app.state.notifier, app.state.backups = app_settings, notifier, backups
     app.state.manual = manual
+    app.state.updates = updates
     app.state.auth_secret = users_mod.load_secret(db_file.parent / "auth-secret.txt")
     app.state.pin_throttle = users_mod.Throttle()
     @app.middleware("http")
@@ -2972,6 +2988,54 @@ def backup_run(request: Request):
     except BackupError as ex:
         raise HTTPException(502, str(ex))
     return {"file": str(f), **request.app.state.backups.status()}
+
+
+@router.get("/system/update")
+def update_info(request: Request, check: bool = False, db: Session = Depends(get_db)):
+    """Is a newer release on GitHub? Can this PC update itself from the app now? (2.3.2, manual updates)"""
+    up: Updates = request.app.state.updates
+    up.check(force=check)
+    latest = up.latest
+    available = newer(latest["version"]) if latest else False
+    if available:
+        seen = Path(request.app.state.settings.data_dir) / "update-seen.txt"
+        try:
+            last = seen.read_text().strip() if seen.exists() else ""
+            if last != latest["version"]:
+                seen.write_text(latest["version"])
+                db.add(Event(experiment_id=None, reactor_id="-", kind="update_available", severity="info",
+                             message=f"FM2 {latest['version']} is available: Settings › Updates"))
+        except OSError:
+            pass
+    active = [e.code for e in db.scalars(select(Experiment).where(Experiment.status.in_(ACTIVE)))]
+    blocked = (f"Experiments in progress ({', '.join(active)}): update when they have ended." if active else None)
+    task = Updates.task_installed()
+    return {"current": __version__, "latest": latest, "available": available, "error": up.error,
+            "task_installed": task, "blocked": blocked, "status": up.status(),
+            "can_update": bool(available and task and not blocked)}
+
+
+@router.post("/system/update")
+def update_now(request: Request, db: Session = Depends(get_db)):
+    require_role(request, db, "admin")
+    up: Updates = request.app.state.updates
+    up.check()
+    if not up.latest or not newer(up.latest["version"]):
+        raise HTTPException(409, "No newer release to install.")
+    active = [e.code for e in db.scalars(select(Experiment).where(Experiment.status.in_(ACTIVE)))]
+    if active:
+        raise HTTPException(409, f"Experiments in progress ({', '.join(active)}): update when they have ended.")
+    if not Updates.task_installed():
+        raise HTTPException(501, "Updating from the app is not set up on this PC: run deploy\\windows\\install-update-task.ps1 "
+                                 "once as administrator (or update with update.ps1).")
+    by = who(request, db)
+    try:
+        up.start(up.latest["tag"], by)
+    except Exception as ex:
+        raise HTTPException(500, f"Could not start the update: {ex}")
+    db.add(Event(experiment_id=None, reactor_id="-", kind="update", severity="info",
+                 message=f"Update to {up.latest['version']} started by {by}: the service restarts in a moment"))
+    return {"started": True, "to": up.latest["version"]}
 
 
 @router.get("/system")

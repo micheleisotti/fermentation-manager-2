@@ -757,3 +757,7 @@ html, body { overscroll-behavior-y: none; overflow-x: clip; }
 .code-view { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px; line-height: 1.5; white-space: pre; overflow: auto;
   background: var(--surface-container); border-radius: 12px; padding: 12px 14px; margin: 0; max-height: none; }
 .scrim.side > .dialog:has(.code-view) { width: min(820px, 100vw) !important; }
+.release-notes { white-space: pre-wrap; font: inherit; font-size: 12.5px; margin: 0; max-height: 220px; overflow: auto; }
+.nav-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--data-green-dark, #1f6e5a); margin-left: 6px; display: inline-block; }
+.rail .ind { position: relative; }
+.rail .ind .nav-dot { position: absolute; top: 2px; right: 10px; margin: 0; }

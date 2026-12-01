@@ -192,6 +192,9 @@ function ServerStatus() {
 
 export function Shell({ children }: { children: ReactNode }) {
   useSheetDrag();
+  const canAdmin = useCan()("admin");
+  const upd = usePolling(() => (canAdmin ? api.updateInfo() : Promise.resolve(null)), 3_600_000, [canAdmin]);
+  const updateDot = !!upd.data?.available;
   const loc = useLocation();
   const hideTop = /^\/experiments\/\d+/.test(loc.pathname);   // the phone fermentation page has its own header
   const live = usePolling(api.live, 10000);
@@ -210,7 +213,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <nav className="side-nav">
           {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => (isActive ? "active" : "")}>
-              <Icon name={n.icon} size={20} />{n.label}
+              <Icon name={n.icon} size={20} />{n.label}{n.to === "/settings" && updateDot && <span className="nav-dot" title="New version available" />}
             </NavLink>
           ))}
         </nav>
@@ -227,7 +230,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <NewMenu wide={false} />
         {NAV.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => (isActive ? "active" : "")}>
-            <span className="ind"><Icon name={n.icon} /></span>{n.label}
+            <span className="ind"><Icon name={n.icon} />{n.to === "/settings" && updateDot && <span className="nav-dot" />}</span>{n.label}
           </NavLink>
         ))}
         <div className="rail-bell"><BellButton n={notif.unread} onClick={openPanel} label={false} /></div>

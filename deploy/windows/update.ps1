@@ -8,7 +8,11 @@
 # recording resumes by itself, with a gap of a few readings). Use -Force to skip the question
 # (non-interactive use). Needs either an administrator shell or the right to start/stop the fm2
 # service, granted once with grant-update-rights.ps1.
-param([switch]$Force, [string]$Url = "http://localhost:8000", [string]$Branch = "main")
+#
+# -Ref v2.3.3 checks out that release tag instead of the latest main (used by the app's "Update now", 2.3.2).
+# -RefuseIfRecording stops instead of asking when experiments are recording (non-interactive, from the app).
+param([switch]$Force, [string]$Url = "http://localhost:8000", [string]$Branch = "main", [string]$Ref = "",
+      [switch]$RefuseIfRecording)
 
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path (Join-Path $PSScriptRoot "..\..")
@@ -23,6 +27,7 @@ try {
 if ($rec.Count -gt 0) {
   $list = ($rec | ForEach-Object { "$($_.experiment.code) on $($_.reactor_id)" }) -join ", "
   Write-Host "Recording now: $list" -ForegroundColor Yellow
+  if ($RefuseIfRecording) { throw "Experiments are recording ($list): not updating." }
   if (-not $Force) {
     if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) { throw "Experiments are recording: run again with -Force to update anyway." }
     $a = Read-Host "Restart the service anyway? A few readings will be missing (y/N)"
@@ -45,13 +50,21 @@ if (-not (Test-Path $localEnv)) {
   }
 }
 
-Step "Git pull (main)"
 $old = (git rev-parse HEAD).Trim()
-git fetch origin
-git checkout $Branch
-if ($LASTEXITCODE) { throw "git checkout $Branch failed (local changes?)" }
-git pull --ff-only origin $Branch
-if ($LASTEXITCODE) { throw "git pull failed" }
+if ($Ref) {
+  Step "Git checkout $Ref"
+  git fetch --tags origin
+  if ($LASTEXITCODE) { throw "git fetch failed" }
+  git checkout -f $Ref
+  if ($LASTEXITCODE) { throw "git checkout $Ref failed" }
+} else {
+  Step "Git pull ($Branch)"
+  git fetch origin
+  git checkout $Branch
+  if ($LASTEXITCODE) { throw "git checkout $Branch failed (local changes?)" }
+  git pull --ff-only origin $Branch
+  if ($LASTEXITCODE) { throw "git pull failed" }
+}
 $new = (git rev-parse HEAD).Trim()
 $changed = @()
 if ($old -ne $new) { $changed = @(git diff --name-only $old $new) }

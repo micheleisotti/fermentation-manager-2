@@ -214,7 +214,16 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 export interface AnalysisFile { name: string; title: string; what: string; libraries: string[]; references: string[];
   lines: number; sha256: string; url: string }
 
+export interface UpdateInfo {
+  current: string; available: boolean; error: string | null; task_installed: boolean; blocked: string | null; can_update: boolean;
+  latest: { tag: string; version: string; name: string; notes: string; url: string; published: string | null } | null;
+  status: { state: string; ref?: string; by?: string; from?: string; to?: string; message?: string; rolled_back?: boolean; finished?: string } | null;
+}
+
 export const api = {
+  updateInfo: (check = false) => req<UpdateInfo>(`/system/update${check ? "?check=true" : ""}`),
+  updateNow: () => req<{ started: boolean; to: string }>("/system/update", { method: "POST" }),
+  health: () => req<{ status: string; version: string }>("/health"),
   analysisCode: () => req<{ version: string; doi: string | null; scipy_citation: string; files: AnalysisFile[] }>("/analysis-code"),
   analysisCodeFile: (name: string) => req<{ name: string; source: string }>(`/analysis-code/${name}`),
   reactorLock: (rid: string, check = false) => req<LockState>(`/reactors/${rid}/lock${check ? "?check=true" : ""}`),

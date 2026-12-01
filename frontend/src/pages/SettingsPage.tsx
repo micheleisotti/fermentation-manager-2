@@ -501,6 +501,10 @@ export function SettingsPage() {
               Restore from a backup is done with the service stopped (procedure in the docs).</span>
           </Section>
 
+          <Section id="updates" title="Updates" sub="FM2 checks GitHub for new releases. Nothing is installed until an administrator presses Update now.">
+            <UpdatesSection />
+          </Section>
+
           <Section id="appearance" title="Appearance" sub="Saved on this device only: each phone or PC keeps its own choice.">
             <AppearancePicker />
           </Section>
@@ -719,6 +723,65 @@ function AnalysisCode() {
           {src == null ? <span className="muted small">Loading…</span> : <pre className="code-view">{src}</pre>}
         </SidePanel>
       )}
+    </>
+  );
+}
+
+
+/** Settings › Updates (2.3.2): new release available? Update now (administrators), never during an experiment. */
+function UpdatesSection() {
+  const ctx = useUser();
+  const admin = !ctx || ctx.can("admin");
+  const info = usePolling(() => api.updateInfo(), 60_000, []);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ kind: string; text: string } | null>(null);
+  const u = info.data;
+  const updateNow = async () => {
+    if (!u?.latest || !window.confirm(`Update FM2 from ${u.current} to ${u.latest.version}? The service restarts: the app is unavailable for a minute or two.`)) return;
+    setBusy("Starting the update…"); setMsg(null);
+    try {
+      await api.updateNow();
+      setBusy("Updating: the app reloads by itself when the new version answers…");
+      const until = Date.now() + 15 * 60_000;
+      const poll = async () => {
+        try { const h = await api.health(); if (h.version !== u.current) { window.location.reload(); return; } } catch { /* restarting */ }
+        if (Date.now() < until) window.setTimeout(poll, 4000);
+        else { setBusy(null); setMsg({ kind: "alert", text: "No new version after 15 minutes: see the Updates section and the events." }); info.refresh(); }
+      };
+      window.setTimeout(poll, 8000);
+    } catch (x) { setBusy(null); setMsg({ kind: "alert", text: (x as Error).message }); }
+  };
+  if (!u) return <span className="muted small">{info.error ? `Could not check: ${info.error}` : "Checking…"}</span>;
+  const st = u.status;
+  return (
+    <>
+      <span className="row" style={{ gap: 12, alignItems: "baseline" }}>
+        <span>Installed <b className="mono">{u.current}</b></span>
+        <span>Latest release <b className="mono">{u.latest?.version ?? "—"}</b></span>
+        <button className="btn text small" onClick={async () => { setMsg(null); await api.updateInfo(true).catch(() => undefined); info.refresh(); }}>Check now</button>
+      </span>
+      {u.error && <span className="xs muted">{u.error}</span>}
+      {u.available && u.latest ? (
+        <div className="banner good stack" style={{ alignItems: "stretch", gap: 6 }}>
+          <span><b>{u.latest.name || u.latest.version} is available.</b> <a href={u.latest.url} target="_blank" rel="noreferrer">Release notes</a></span>
+          {u.latest.notes && <pre className="release-notes">{u.latest.notes}</pre>}
+        </div>
+      ) : !u.error && <span className="small muted">FM2 is up to date.</span>}
+      {u.blocked && u.available && <div className="banner warn small"><Icon name="warn" size={18} />{u.blocked}</div>}
+      {u.available && !u.task_installed && (
+        <span className="xs muted">Updating from the app is not set up on this PC yet. Once, as administrator on the lab PC:
+          <code className="mono"> powershell -ExecutionPolicy Bypass -File C:\FermentationManager\deploy\windows\install-update-task.ps1</code></span>)}
+      {admin ? (
+        <button className="btn filled" style={{ alignSelf: "flex-start" }} disabled={!u.can_update || !!busy} onClick={updateNow}>
+          {busy ? "Updating…" : u.available && u.latest ? `Update now to ${u.latest.version}` : "Update now"}</button>
+      ) : u.available && <span className="xs muted">Ask an administrator to update.</span>}
+      {busy && <div className="banner small"><Icon name="info" size={18} />{busy}</div>}
+      {msg && <div className={`banner ${msg.kind} small`}>{msg.text}</div>}
+      {st && st.state !== "running" && st.finished && (
+        <span className="xs muted">Last update: {new Date(st.finished).toLocaleString()} ·{" "}
+          {st.state === "done" ? `${st.from} → ${st.to}, by ${st.by}` : `to ${st.ref} failed (${st.message})${st.rolled_back ? ", back to the previous version" : ""}`}</span>)}
+      {st?.state === "running" && <span className="xs muted">An update is in progress (started by {st.by}).</span>}
+      <span className="xs muted">Updates are refused while an experiment is preparing or fermenting. If the new version does not start, FM2 goes back to the previous one by itself.</span>
     </>
   );
 }
