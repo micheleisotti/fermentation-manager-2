@@ -211,7 +211,12 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+export interface AnalysisFile { name: string; title: string; what: string; libraries: string[]; references: string[];
+  lines: number; sha256: string; url: string }
+
 export const api = {
+  analysisCode: () => req<{ version: string; doi: string | null; scipy_citation: string; files: AnalysisFile[] }>("/analysis-code"),
+  analysisCodeFile: (name: string) => req<{ name: string; source: string }>(`/analysis-code/${name}`),
   reactorLock: (rid: string, check = false) => req<LockState>(`/reactors/${rid}/lock${check ? "?check=true" : ""}`),
   live: () => req<LiveReactor[]>("/reactors/live"),
   experiments: (status?: string) => req<Experiment[]>(`/experiments${status ? `?status=${status}` : ""}`),

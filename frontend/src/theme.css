@@ -753,3 +753,7 @@ html, body { overscroll-behavior-y: none; overflow-x: clip; }
 .plan-seq li.next::before { background: var(--primary); color: var(--on-primary); }
 .plan-seq li.done::before { content: "✓"; background: var(--data-green-dark, #1f6e5a); color: #fff; }
 .plan-seq li b { font-size: 14px; }
+.code-file { padding: 12px 0; border-bottom: 1px solid var(--divider); }
+.code-view { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11.5px; line-height: 1.5; white-space: pre; overflow: auto;
+  background: var(--surface-container); border-radius: 12px; padding: 12px 14px; margin: 0; max-height: none; }
+.scrim.side > .dialog:has(.code-view) { width: min(820px, 100vw) !important; }

@@ -9,6 +9,7 @@ import { AppQr } from "../components/AppQr";
 import { CHANGELOG } from "../changelog";
 import { THIRD_PARTY } from "../thirdParty";
 import { getTheme, setTheme, type Theme } from "../theme";
+import { SidePanel } from "../components/SidePanels";
 
 // Order (13 Nov 2026): loop control right after the bioreactors; notifications and remote access together
 // (both are about reaching the lab from outside); appearance last before the credits.
@@ -526,6 +527,11 @@ export function SettingsPage() {
             ) : <span className="muted small">Loading…</span>}
           </Section>
 
+          <Section id="analysis-code" title="Analysis code"
+            sub="The scripts that compute every result shown in Analysis, as installed on this PC. Open one to read it; the link points to the same file in the archived release.">
+            <AnalysisCode />
+          </Section>
+
           <Section id="credits" title="Credits and license">
             <div className="stack" style={{ gap: 0 }}>
               {[
@@ -676,5 +682,43 @@ function BioreactorsSection({ sampling }: { sampling?: number }) {
         Actuator assignments, calibration and interlocks stay on the controller's display.{sampling ? ` Default reading interval: ${sampling} s.` : ""}</span>
       {msg && <div className={`banner ${msg.kind} small`} role="status">{msg.text}</div>}
     </Section>
+  );
+}
+
+
+/** Settings › Analysis code (2.3.2): what each script does, its libraries and references, and the code itself. */
+function AnalysisCode() {
+  const info = usePolling(() => api.analysisCode(), 3_600_000, []);
+  const [open, setOpen] = useState<string | null>(null);
+  const [src, setSrc] = useState<string | null>(null);
+  const show = async (name: string) => { setOpen(name); setSrc(null); try { setSrc((await api.analysisCodeFile(name)).source); } catch (x) { setSrc(`Could not load: ${(x as Error).message}`); } };
+  if (!info.data) return <span className="muted small">Loading…</span>;
+  return (
+    <>
+      <div className="stack" style={{ gap: 0 }}>
+        {info.data.files.map((f) => (
+          <div key={f.name} className="stack code-file" style={{ gap: 4 }}>
+            <span className="row" style={{ gap: 8, justifyContent: "space-between" }}>
+              <span><b>{f.title}</b> <span className="mono xs muted">{f.name} · {f.lines} lines · {f.sha256}</span></span>
+              <span className="row" style={{ gap: 4 }}>
+                <button className="btn text small" onClick={() => show(f.name)}>Read</button>
+                <a className="btn text small" href={f.url} target="_blank" rel="noreferrer">Release file</a>
+              </span>
+            </span>
+            <span className="small">{f.what}</span>
+            <span className="xs muted">Libraries: {f.libraries.join(", ")}</span>
+            {f.references.length > 0 && <span className="xs muted">References: {f.references.join("; ")}</span>}
+          </div>
+        ))}
+      </div>
+      <span className="xs muted">Version {info.data.version}{info.data.doi ? <> · DOI <a className="mono" href={`https://doi.org/${info.data.doi}`} target="_blank" rel="noreferrer">{info.data.doi}</a></> : ""}.
+        When citing results, cite FM2 (How to cite), the models and tests listed above and SciPy: {info.data.scipy_citation}.
+        The "Release file" link works once this version has been released on GitHub.</span>
+      {open && (
+        <SidePanel title={open} sub={`FM2 v${info.data.version} · read-only`} onClose={() => setOpen(null)}>
+          {src == null ? <span className="muted small">Loading…</span> : <pre className="code-view">{src}</pre>}
+        </SidePanel>
+      )}
+    </>
   );
 }

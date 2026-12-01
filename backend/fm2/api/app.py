@@ -2704,6 +2704,69 @@ def _user_out(u: User, db: Optional[Session] = None) -> dict:
     return out
 
 
+# --- analysis code (2.3.2): the scripts behind every result, readable from Settings ---------------------
+
+ANALYSIS_FILES = {
+    "kinetics.py": {
+        "title": "Growth kinetics",
+        "what": "Fits growth models on ln(X/X0) of a manual variable (OD600, AFU...) and computes yields, productivity "
+                "and specific rates with the integral method on the measured points.",
+        "libraries": ["NumPy", "SciPy (optimize.curve_fit)"],
+        "references": ["Zwietering M.H. et al. (1990) Modeling of the bacterial growth curve. Appl Environ Microbiol 56:1875–1881",
+                       "Baranyi J., Roberts T.A. (1994) A dynamic approach to predicting bacterial growth in food. Int J Food Microbiol 23:277–294"],
+    },
+    "stats.py": {
+        "title": "Statistics of analysis sessions",
+        "what": "Replicate curves (mean ± SD on the common time range) and comparison of parameters between conditions: "
+                "Welch's t-test with the 95 % CI of the difference for 2 conditions, one-way ANOVA with Tukey HSD for 3 or more.",
+        "libraries": ["NumPy", "SciPy (stats.ttest_ind, stats.f_oneway, stats.tukey_hsd, stats.t)"],
+        "references": ["Welch B.L. (1947) Biometrika 34:28–35", "Tukey J.W. (1949) Biometrics 5:99–114"],
+    },
+    "base_dosing.py": {
+        "title": "Buffer dosing",
+        "what": "Volume, rate and episodes of buffer dosing from the controller's cumulative counter, with counter resets "
+                "and gaps in the readings handled explicitly; estimated end of fermentation.",
+        "libraries": ["NumPy"], "references": [],
+    },
+    "control.py": {
+        "title": "Regulation",
+        "what": "How well each loop held its setpoint once regulating (mean, offset, time within tolerance, crossings) "
+                "and rule-based hints on the loop parameters.",
+        "libraries": ["NumPy"], "references": [],
+    },
+    "report.py": {
+        "title": "Single-experiment report and figures",
+        "what": "Controller series averaged over an interval, manual measurements grouped by time point, publication figures.",
+        "libraries": ["NumPy", "pandas", "Matplotlib"], "references": [],
+    },
+}
+SCIPY_CITATION = "Virtanen P. et al. (2020) SciPy 1.0: fundamental algorithms for scientific computing in Python. Nat Methods 17:261–272"
+
+
+@router.get("/analysis-code")
+def analysis_code():
+    import hashlib
+    from .. import analysis as an_pkg
+    base = Path(an_pkg.__file__).parent
+    files = []
+    for name, meta in ANALYSIS_FILES.items():
+        p = base / name
+        if not p.exists():
+            continue
+        data = p.read_bytes()
+        files.append({"name": name, **meta, "lines": data.count(b"\n") + 1, "sha256": hashlib.sha256(data).hexdigest()[:12],
+                      "url": f"{citation.URL}/blob/v{__version__}/backend/fm2/analysis/{name}"})
+    return {"version": __version__, "doi": citation.doi_for(), "scipy_citation": SCIPY_CITATION, "files": files}
+
+
+@router.get("/analysis-code/{name}")
+def analysis_code_file(name: str):
+    from .. import analysis as an_pkg
+    if name not in ANALYSIS_FILES:
+        raise HTTPException(404, "Unknown file")
+    return {"name": name, "source": (Path(an_pkg.__file__).parent / name).read_text(encoding="utf-8")}
+
+
 @router.get("/users")
 def list_users(db: Session = Depends(get_db), include_archived: bool = False):
     q = select(User).order_by(User.name)
