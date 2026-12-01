@@ -763,3 +763,4 @@ html, body { overscroll-behavior-y: none; overflow-x: clip; }
 .rail .ind .nav-dot { position: absolute; top: 2px; right: 10px; margin: 0; }
 .push-box { background: var(--surface-container); box-shadow: none; padding: 14px 16px; }
 .push-help span { line-height: 1.45; }
+.rule-card { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--surface-container); flex-wrap: wrap; }

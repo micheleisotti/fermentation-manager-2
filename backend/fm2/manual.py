@@ -45,6 +45,9 @@ class Run:
     start_ml: Optional[float]
     author: str
     ml_now: Optional[float] = None
+    until: Optional[float] = None          # timed pulse (rules, 2.3.2): stops at this time, no keep-alive
+    tag: Optional[dict] = None             # who asked (rule id, experiment)
+    fail_reported: bool = False
 
 
 @dataclass
@@ -52,6 +55,8 @@ class ManualPumps:
     drivers: dict
     state_file: Path
     on_stop: Callable[[Run, str, Optional[float]], None] = lambda run, why, ml: None
+    # the pump could not be switched off (controller not answering): reported once per run, FM2 keeps trying
+    on_fail: Callable[[Run, str], None] = lambda run, err: None
     clock: Callable[[], float] = time.monotonic
     runs: dict = field(default_factory=dict)          # (reactor, pump) -> Run
     last_stop: dict = field(default_factory=dict)     # (reactor, pump) -> why it stopped last
@@ -114,6 +119,18 @@ class ManualPumps:
             self._save()
         return run
 
+    def pulse(self, reactor_id: str, pump_id: int, seconds: float, author: str, tag: Optional[dict] = None) -> Run:
+        """A timed run (rules): same checks as a manual press; the watchdog stops it after `seconds`."""
+        seconds = min(float(seconds), MAX_RUN_S)
+        key = (reactor_id, pump_id)
+        with self._lock:
+            if key in self.runs:
+                raise ManualRefused(f"pump {pump_id}: not started, it is already running")
+        run = self.hold(reactor_id, pump_id, author, start=True)
+        with self._lock:
+            run.until, run.tag = run.started + seconds, tag
+        return run
+
     def release(self, reactor_id: str, pump_id: int, why: str = "released") -> Optional[Run]:
         with self._lock:
             run = self.runs.pop((reactor_id, pump_id), None)
@@ -131,6 +148,12 @@ class ManualPumps:
                     run.last_seen = -1e9
                     self.runs[(reactor_id, pump_id)] = run
                     self._save()
+                if not run.fail_reported:
+                    run.fail_reported = True
+                    try:
+                        self.on_fail(run, str(ex))
+                    except Exception:
+                        log.exception("manual pumps: on_fail")
             raise
         if run is not None:
             try:
@@ -152,8 +175,9 @@ class ManualPumps:
     def check(self) -> None:
         now = self.clock()
         with self._lock:
-            due = [(k, "signal lost" if now - r.last_seen > HOLD_TIMEOUT_S else "60 s limit")
-                   for k, r in self.runs.items() if now - r.last_seen > HOLD_TIMEOUT_S or now - r.started > MAX_RUN_S]
+            due = [(k, "pulse done") for k, r in self.runs.items() if r.until is not None and now >= r.until]
+            due += [(k, "signal lost" if now - r.last_seen > HOLD_TIMEOUT_S else "60 s limit")
+                    for k, r in self.runs.items() if r.until is None and (now - r.last_seen > HOLD_TIMEOUT_S or now - r.started > MAX_RUN_S)]
         for (reactor, pump), why in due:
             try:
                 self.release(reactor, pump, why=why)

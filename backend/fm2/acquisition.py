@@ -69,6 +69,7 @@ class Acquisition:
         self._next_due: dict[str, float] = {}
         self.alert_params = alert_params
         self.phase_params = PhaseParams()
+        self.rule_engine = None          # fm2.rules.RuleEngine, set by the app (needs the manual pumps)
         self._phase_checked: dict[int, float] = {}
         self.clock = clock
         self.notifier = notifier
@@ -214,6 +215,12 @@ class Acquisition:
                 new_events.append(row)
             if not pre and "ph" in state.channels:
                 new_events += self._phase_events(s, exp, reactor_id, now)
+            if not pre and self.rule_engine is not None and exp.rules:
+                s.flush()                # rules triggered by an event see the events written above
+                try:
+                    new_events += self.rule_engine.tick(s, exp, snap, t_h, now)
+                except Exception:        # a faulty rule must never stop recording
+                    log.exception("rules on %s", reactor_id)
         if self.notifier:
             for ev in new_events:
                 try:

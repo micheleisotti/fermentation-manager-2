@@ -52,6 +52,7 @@ from .. import users as users_mod
 from ..models import GUEST_NAME, User, utcnow
 from ..updates import Updates, newer
 from ..webpush import PushStore
+from .. import rules as rules_mod
 from . import schemas as S
 
 
@@ -103,13 +104,23 @@ def create_app(settings: Settings, drivers: Optional[dict[str, ControllerDriver]
 
     def _manual_stopped(run, why: str, ml: Optional[float]) -> None:
         dur = max(0.0, time.monotonic() - run.started)
-        msg = (f"{run.reactor_id}: manual pump {run.name} by {run.author}: {dur:.1f} s"
+        msg = (f"{run.reactor_id}: {'pump' if run.tag else 'manual pump'} {run.name} by {run.author}: {dur:.1f} s"
                + (f", {ml:.2f} mL" if ml is not None else "") + f" ({why})")
         with session_scope(sessions) as s:
             exp = s.scalar(select(Experiment).where(Experiment.reactor_id == run.reactor_id, Experiment.status.in_(ACTIVE)))
+            if run.tag and acq.rule_engine is not None:      # volume from the pump's counter, for the rule's maximum
+                acq.rule_engine.add_ml(run.tag["experiment_id"], run.tag["rule_id"], ml)
             s.add(Event(experiment_id=exp.id if exp else None, reactor_id=run.reactor_id, kind="manual_pump",
                         severity="info" if why == "released" else "alert", message=msg))
-    manual = ManualPumps(acq.drivers, Path(settings.data_dir) / "manual-outputs.json", on_stop=_manual_stopped)
+    def _manual_failed(run, err: str) -> None:
+        with session_scope(sessions) as s:
+            exp = s.scalar(select(Experiment).where(Experiment.reactor_id == run.reactor_id, Experiment.status.in_(ACTIVE)))
+            s.add(Event(experiment_id=exp.id if exp else None, reactor_id=run.reactor_id, kind="rule_error" if run.tag else "manual_pump",
+                        severity="alert",
+                        message=f"{run.reactor_id}: pump {run.name} could NOT be switched off (controller not answering: {err[:120]}). "
+                                "It may still be running: stop it on the controller's display. FM2 keeps trying."))
+    manual = ManualPumps(acq.drivers, Path(settings.data_dir) / "manual-outputs.json", on_stop=_manual_stopped, on_fail=_manual_failed)
+    acq.rule_engine = rules_mod.RuleEngine(manual, acq.drivers, acq.alert_state_for, app_settings.setpoint_ranges)
 
     updates = Updates(Path(settings.data_dir))
 
@@ -578,7 +589,9 @@ def _clean_template(d: Optional[dict], db: Session) -> dict:
     for k, model in (("medium_id", Medium), ("buffer_id", Buffer), ("profile_id", ControllerProfile)):
         if d.get(k) is not None and db.get(model, d[k]) is None:
             raise HTTPException(422, f"{k.replace('_id', '')} not found")
-    d["rules"] = []   # FM2 rules come with the pump commands (verified on the controller first)
+    d["rules"] = _clean_rules(d.get("rules")) or []
+    for r in d["rules"]:
+        r.pop("id", None)      # each experiment made from the template gets new rule ids
     return d
 
 
@@ -607,7 +620,7 @@ def create_template(body: S.TemplateIn, request: Request, db: Session = Depends(
         raise HTTPException(409, f"A template named {name} already exists.")
     if body.from_experiment_id is not None:
         e = _404(db.get(Experiment, body.from_experiment_id))
-        data = {k: getattr(e, k) for k in TEMPLATE_KEYS if k != "rules" and hasattr(e, k)}
+        data = {k: getattr(e, k) for k in TEMPLATE_KEYS if hasattr(e, k)}
         data["plan_params"] = e.plan_params or (profile_params(e.profile) if e.profile else None)
         data["channels"] = e.channels
     else:
@@ -808,6 +821,13 @@ def list_experiments(db: Session = Depends(get_db), status: Optional[str] = None
     return [_exp_out(e) for e in db.scalars(stmt)]
 
 
+def _clean_rules(rules):
+    try:
+        return rules_mod.clean_rules(rules)
+    except rules_mod.RuleError as ex:
+        raise HTTPException(422, f"Rules: {ex}")
+
+
 @router.post("/experiments", response_model=S.ExperimentOut, status_code=201)
 def create_experiment(body: S.ExperimentIn, request: Request, db: Session = Depends(get_db)):
     if body.reactor_id not in request.app.state.acq.drivers:
@@ -817,6 +837,7 @@ def create_experiment(body: S.ExperimentIn, request: Request, db: Session = Depe
     data["channels"] = _check_channels(data.get("channels"))
     data["author"] = who(request, db)
     data["plan_params"] = _clean_plan(data.get("plan_params"))
+    data["rules"] = _clean_rules(data.get("rules"))
     prof = db.get(ControllerProfile, data["profile_id"]) if data.get("profile_id") else None
     if data.get("profile_id") and prof is None:
         raise HTTPException(422, "Profile not found")
@@ -853,7 +874,10 @@ def patch_experiment(exp_id: int, body: S.ExperimentPatch, db: Session = Depends
         data["channels"] = _check_channels(data["channels"])
     if "plan_params" in data:
         data["plan_params"] = _clean_plan(data["plan_params"])
-    if e.status != ExperimentStatus.planned and "reactor_id" in data:
+    if "rules" in data:
+        if e.status in (ExperimentStatus.completed, ExperimentStatus.aborted):
+            raise HTTPException(409, "Rules can be changed until the end of the experiment")
+        data["rules"] = _clean_rules(data["rules"])
         raise HTTPException(409, "The reactor can only be changed while planned")
     if e.status not in (ExperimentStatus.planned, ExperimentStatus.preparing) and {"profile_id", "plan_params"} & data.keys():
         raise HTTPException(409, "Profile and controller parameters can only be changed before Start")

@@ -7,6 +7,7 @@ export type LoopControlState = { mode: string | null; pid: Record<string, number
 export type Status = "planned" | "preparing" | "fermenting" | "completed" | "aborted";
 
 export interface Experiment {
+  rules?: Rule[] | null; rule_state?: Record<string, RuleState> | null;
   id: number; code: string; name: string; planned_date: string | null; strain: string;
   medium_id: number | null; buffer_id: number | null; working_volume_ml: number | null;
   reactor_id: string; status: Status; profile_id: number | null;
@@ -83,7 +84,18 @@ export interface PlanCheck { reachable: boolean; message?: string; reactor_free?
   assignment_differences?: Record<string, string> }
 export type ExperimentDraft = { name: string; reactor_id: string; planned_date?: string | null; strain?: string;
   medium_id?: number | null; buffer_id?: number | null; working_volume_ml?: number | null; profile_id?: number | null; notes?: string;
-  channels?: Channel[]; plan_params?: PlanParams | null; buffer_volume_ml?: number | null };
+  channels?: Channel[]; plan_params?: PlanParams | null; buffer_volume_ml?: number | null; rules?: Rule[] | null };
+
+/** 2.3.2: rules run by FM2 during the fermentation (backend fm2/rules.py). */
+export type RuleTrigger =
+  | { type: "time"; start_h: number; every_min?: number | null; times?: number | null }
+  | { type: "threshold"; probe: "ph" | "temperature" | "do2" | "stirrer"; op: "above" | "below"; value: number; gap_min: number; times?: number | null }
+  | { type: "event"; event: string; every_min?: number | null; times?: number | null };
+export type RuleAction =
+  | { type: "dose"; pump: number; seconds: number; max_total_ml: number }
+  | { type: "setpoint"; channel: "temperature" | "ph" | "stirrer" | "do2"; value: number };
+export interface Rule { id?: string; name: string; enabled?: boolean; trigger: RuleTrigger; action: RuleAction }
+export interface RuleState { runs: number; last_h: number | null; total_ml: number; done: boolean; unmeasured_pulses?: number }
 
 export interface Readings { columns: string[]; rows: (number | null)[][] }
 export interface Measurement { id: number; variable_id: number; variable_name: string; sampled_at: string; t_h: number; value: number; unit: string; note: string; author: string; volume_taken_ml?: number | null }

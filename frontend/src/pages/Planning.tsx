@@ -1,11 +1,12 @@
 import { sidesText } from "../loopText";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { api, type Experiment, type ExperimentDraft, type LiveReactor, type LoopConfigView, type Named, type PlanCheckRow, type PlanParams, type Profile, type Template, DEFAULT_CHANNELS, type Channel, type ChannelParams } from "../api";
+import { api, type Experiment, type ExperimentDraft, type LiveReactor, type LoopConfigView, type Named, type PlanCheckRow, type PlanParams, type Profile, type Template, type Rule, DEFAULT_CHANNELS, type Channel, type ChannelParams } from "../api";
 import { usePolling } from "../hooks";
 import { Icon, StatusChip } from "../components/ui";
 import { DeleteExperiment } from "../components/DeleteExperiment";
 import { DialogX } from "../components/SidePanels";
+import { RulesSection } from "../components/RulesSection";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -148,7 +149,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
     name: existing.name, reactor_id: existing.reactor_id, planned_date: existing.planned_date, strain: existing.strain,
     medium_id: existing.medium_id, buffer_id: existing.buffer_id, working_volume_ml: existing.working_volume_ml,
     profile_id: existing.profile_id, notes: existing.notes, channels: existing.channels, plan_params: existing.plan_params,
-    buffer_volume_ml: existing.buffer_volume_ml ?? null,
+    buffer_volume_ml: existing.buffer_volume_ml ?? null, rules: existing.rules ?? [],
   } : { name: "", reactor_id: preselected ?? "R1", planned_date: today(), strain: "", notes: "", channels: [...DEFAULT_CHANNELS] });
   const [notice, setNotice] = useState<Channel | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -168,7 +169,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
     const x = t.data;
     setD({ ...d, strain: x.strain ?? d.strain, medium_id: x.medium_id ?? null, buffer_id: x.buffer_id ?? null,
       buffer_volume_ml: x.buffer_volume_ml ?? null, working_volume_ml: x.working_volume_ml ?? null, profile_id: x.profile_id ?? null,
-      plan_params: x.plan_params ?? null, channels: x.channels ?? d.channels, notes: x.notes ?? d.notes,
+      plan_params: x.plan_params ?? null, channels: x.channels ?? d.channels, notes: x.notes ?? d.notes, rules: (x as { rules?: Rule[] }).rules ?? d.rules,
       name: d.name || t.name });
     setDirty(true); setPickTemplate(false); setTplName(t.name);
     setMsg({ kind: "good", text: `Filled from template “${t.name}”: check name, date and bioreactor, then save.` });
@@ -266,7 +267,7 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
     { id: "general", label: "General", ok: !!d.name.trim() },
     { id: "medium", label: "Medium and buffer", ok: d.medium_id != null },
     { id: "control", label: "Control", sub: `${nCh} channel${nCh === 1 ? "" : "s"}` },
-    { id: "rules", label: "Rules", sub: "coming soon" },
+    { id: "rules", label: "Rules", sub: `${(d.rules ?? []).length} rule${(d.rules ?? []).length === 1 ? "" : "s"}` },
     { id: "notes", label: "Notes" },
     { id: "parallel", label: "Parallel run" },
     { id: "ready", label: "Ready?" },
@@ -416,18 +417,13 @@ export function Planning({ existing, onChange }: { existing?: Experiment; onChan
           )}
 
           <section className="card" id="rules" aria-labelledby="g5">
-            <div className="row between">
-              <div className="stack" style={{ gap: 2 }}>
-                <h2 id="g5" style={{ fontSize: 18 }}>Rules · run by FM2</h2>
-                <span className="small muted">Logic run by this software during the experiment on actuators that are in no loop of the controller
-                  (e.g. antifoam pump, gas valves, Addition 2 as a feed). Coming in 2.4, after the manual commands are verified.</span>
-              </div>
-              <button className="btn outlined" disabled title="Available in 2.4"><Icon name="plus" size={18} />New rule</button>
+            <div className="stack" style={{ gap: 2 }}>
+              <h2 id="g5" style={{ fontSize: 18 }}>Rules · run by FM2</h2>
+              <span className="small muted">Actions this software runs by itself while fermenting: a new setpoint at an event (e.g. cool down when the
+                fermentation is probably finished), or pump pulses at times, at events or when a probe crosses a value. Saved with the plan.</span>
             </div>
-            {loopCfg.data?.reachable && (
-              <span className="xs muted">Free actuators on {d.reactor_id}: {loopCfg.data.unassigned_pumps.length
-                ? loopCfg.data.unassigned_pumps.map((a) => a.name).join(", ") : "none"}.</span>
-            )}
+            <RulesSection rules={d.rules ?? []} onChange={(rules) => set({ rules })} state={existing?.rule_state}
+              freePumps={loopCfg.data?.reachable ? loopCfg.data.unassigned_pumps : null} editable />
           </section>
 
           <section className="card" id="notes" aria-labelledby="g4">

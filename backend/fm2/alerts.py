@@ -130,7 +130,8 @@ class ReactorAlertState:
                 self._silent_alerted = True
                 mins = int((now - ref).total_seconds() // 60)
                 events.append(AlertEvent("controller_silent", "alert",
-                                         f"{self.reactor_id}: no reading from the controller for {mins} min"))
+                                         f"{self.reactor_id}: no reading from the controller for {mins} min — the lab PC is on, "
+                                         "so the network to the bioreactor (switch, cable) or the controller is down"))
             if ref is None:
                 self._last_ok = now  # start the silence timer from the first attempt
             return events

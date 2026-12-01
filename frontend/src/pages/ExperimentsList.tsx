@@ -231,6 +231,12 @@ export function StartExperimentButton({ e, onDone, compact = false }: { e: Exper
                 {e.channels.includes("ph") && <>, <b>dose monitoring calibration</b></>}, <b>cooling and condenser water valves</b> open.</span>
             </div>
             <span className="small muted">t = 0 is now: recording of the run starts. Readings taken while preparing are kept as negative times.</span>
+            {(e.rules ?? []).filter((r) => r.enabled !== false).length > 0 && (
+              <div className="banner warn small"><Icon name="warn" color="#8a5a00" size={18} />
+                <span><b>{(e.rules ?? []).filter((r) => r.enabled !== false).length} rule(s) will run from now</b>, on the lab PC.
+                  {(e.rules ?? []).some((r) => r.enabled !== false && r.action?.type === "dose") && <> A pump started by a rule is switched off by FM2:
+                    <b> the controller does not stop it by itself</b>. If the lab PC freezes or loses the bioreactors' network during a pulse,
+                    the pump keeps running until it is stopped on the controller's display. FM2 alerts you if it cannot switch it off.</>}</span></div>)}
             {err && <div className="banner alert small">{err}</div>}
             <div className="row" style={{ gap: 8, justifyContent: "flex-end" }}>
               <button className="btn text" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>

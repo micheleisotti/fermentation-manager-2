@@ -23,7 +23,8 @@ export function ConnectionBanner() {
     <div className="banner alert conn-banner" role="alert">
       <Icon name="warn" color="#b30020" size={20} />
       <span><b>No connection to the lab PC.</b> Values shown are from {min < 1 ? "less than a minute" : `${min} min`} ago; retrying automatically.
-        Check Tailscale on this device and that the lab PC is on. Recording on the PC is not affected.</span>
+        Either this device's connection (internet, Tailscale) is down, or the lab PC is off, frozen or offline: from here the two cannot
+        be told apart. If only the connection is down, recording and rules go on on the PC; the controllers keep regulating in any case.</span>
     </div>
   );
 }

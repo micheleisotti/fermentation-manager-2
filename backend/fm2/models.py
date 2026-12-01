@@ -177,6 +177,9 @@ class Experiment(Base):
     buffer_equivalents: Mapped[Optional[float]] = mapped_column(Float)
     buffer_volume_ml: Mapped[Optional[float]] = mapped_column(Float)
     notes: Mapped[str] = mapped_column(Text, default="")
+    # Rules run by FM2 during the fermentation (2.3.2, fm2.rules) and their progress {rule id: state}
+    rules: Mapped[Optional[list]] = mapped_column(JSON)
+    rule_state: Mapped[Optional[dict]] = mapped_column(JSON)
     # Hidden from Home and from analysis-session pickers (reversible; nothing is deleted)
     archived: Mapped[Optional[bool]] = mapped_column(Boolean, default=False)
     end_note: Mapped[Optional[str]] = mapped_column(Text)   # reason given at End of experiment (e.g. why aborted)
