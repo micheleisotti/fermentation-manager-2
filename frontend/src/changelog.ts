@@ -11,6 +11,9 @@ export const CHANGELOG: { version: string; date: string; items: string[] }[] = [
     "Administrators can delete users: what they wrote shows \"deleted by admin\"",
     "Bioreactors: Remove always visible, with the reason when it is not possible; no false error after removing",
     "Planning: numbered steps Create plan → Load to controller → Go to fermentation",
+    "Rules run by FM2: at a time, at a detected event or when a probe crosses a value → a setpoint change (within the process limits) or a pump pulse",
+    "Detected phases: acidification, exponential phase and its end, on the charts, as notifications and as values in the analysis",
+    "Manual in Settings, in Italian and English",
   ] },
   { version: "2.3.1", date: "2026-11", items: [
     "Phone layout as in the mobile prototype: header with icon, name and status dots (tap for details), bell and account",

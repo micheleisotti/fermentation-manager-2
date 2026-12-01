@@ -764,3 +764,12 @@ html, body { overscroll-behavior-y: none; overflow-x: clip; }
 .push-box { background: var(--surface-container); box-shadow: none; padding: 14px 16px; }
 .push-help span { line-height: 1.45; }
 .rule-card { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--surface-container); flex-wrap: wrap; }
+/* 2.3.2: manual */
+.md { display: flex; flex-direction: column; gap: 10px; line-height: 1.55; font-size: 14px; max-width: 820px; }
+.md .md-h1 { font-size: 22px; margin: 6px 0 0; }
+.md .md-h2 { font-size: 18px; margin: 14px 0 0; }
+.md .md-h3 { font-size: 15.5px; margin: 8px 0 0; }
+.md p, .md ul, .md ol { margin: 0; }
+.md ul, .md ol { padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+.md code { background: var(--surface-container); padding: 1px 5px; border-radius: 6px; font-size: 12.5px; }
+.md .md-table td, .md .md-table th { vertical-align: top; white-space: normal; }

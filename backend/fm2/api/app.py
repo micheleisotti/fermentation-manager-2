@@ -2804,6 +2804,20 @@ ANALYSIS_FILES = {
 SCIPY_CITATION = "Virtanen P. et al. (2020) SciPy 1.0: fundamental algorithms for scientific computing in Python. Nat Methods 17:261–272"
 
 
+MANUAL_DIR = Path(__file__).resolve().parents[3] / "docs" / "manual"
+
+
+@router.get("/manual")
+def manual(lang: str = "it"):
+    """User manual (2.3.2): docs/manual/manual.<lang>.md, Italian and English."""
+    if lang not in ("it", "en"):
+        raise HTTPException(404, "Manual available in it and en")
+    f = MANUAL_DIR / f"manual.{lang}.md"
+    if not f.exists():
+        raise HTTPException(404, "Manual not found in this installation")
+    return {"lang": lang, "markdown": f.read_text(encoding="utf-8"), "url": f"{citation.URL}/blob/v{__version__}/docs/manual/manual.{lang}.md"}
+
+
 @router.get("/analysis-code")
 def analysis_code():
     import hashlib

@@ -10,6 +10,7 @@ import { CHANGELOG } from "../changelog";
 import { THIRD_PARTY } from "../thirdParty";
 import { getTheme, setTheme, type Theme } from "../theme";
 import { SidePanel } from "../components/SidePanels";
+import { Markdown } from "../components/Markdown";
 
 // Order (13 Nov 2026): loop control right after the bioreactors; notifications and remote access together
 // (both are about reaching the lab from outside); appearance last before the credits.
@@ -515,8 +516,8 @@ export function SettingsPage() {
             <AppearancePicker />
           </Section>
 
-          <Section id="manual" title="Manual" sub="User manual of Fermentation Manager 2.">
-            <div className="banner small" role="note" style={{ background: "var(--surface-container)" }}>The manual is being written and will appear here, searchable, in a later version.</div>
+          <Section id="manual" title="Manual" sub="User manual of Fermentation Manager 2, in Italian and English.">
+            <ManualView />
           </Section>
 
           <Section id="cite" title="How to cite"
@@ -895,5 +896,27 @@ function PushThisDevice() {
         </div>
       )}
     </div>
+  );
+}
+
+
+/** Settings › Manual (2.3.2): the manual shipped with this version (docs/manual), Italian or English. */
+function ManualView() {
+  const [lang, setLang] = useState<"it" | "en">(() => {
+    try { const v = localStorage.getItem("fm2-manual-lang"); if (v === "it" || v === "en") return v; } catch { /* storage off */ }
+    return navigator.language.toLowerCase().startsWith("it") ? "it" : "en";
+  });
+  const m = usePolling(() => api.manual(lang), 3_600_000, [lang]);
+  const pick = (l: "it" | "en") => { setLang(l); try { localStorage.setItem("fm2-manual-lang", l); } catch { /* storage off */ } };
+  return (
+    <>
+      <div className="row between" style={{ gap: 8 }}>
+        <div className="segmented" role="radiogroup" aria-label="Language" style={{ height: 36, width: 200 }}>
+          {(["it", "en"] as const).map((l) => <button key={l} role="radio" aria-checked={lang === l} className={lang === l ? "on" : ""} style={{ flex: "1 1 0" }} onClick={() => pick(l)}>{l === "it" ? "Italiano" : "English"}</button>)}
+        </div>
+        {m.data && <a className="btn text small" href={m.data.url} target="_blank" rel="noreferrer">Open on GitHub</a>}
+      </div>
+      {m.data ? <Markdown text={m.data.markdown} /> : <span className="muted small">{m.error ?? "Loading…"}</span>}
+    </>
   );
 }

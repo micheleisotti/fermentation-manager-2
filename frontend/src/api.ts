@@ -237,6 +237,7 @@ export interface UpdateInfo {
 export interface PushDevice { id: string; label: string; user: string; alerts_only: boolean; added: string; last_error: string | null }
 
 export const api = {
+  manual: (lang: "it" | "en") => req<{ lang: string; markdown: string; url: string }>(`/manual?lang=${lang}`),
   pushInfo: () => req<{ public_key: string; devices: PushDevice[] }>("/push"),
   pushSubscribe: (subscription: PushSubscriptionJSON, label: string, alerts_only: boolean) =>
     req<PushDevice>("/push/subscribe", { method: "POST", body: JSON.stringify({ subscription, label, alerts_only }) }),
