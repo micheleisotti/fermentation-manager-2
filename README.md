@@ -133,10 +133,11 @@ If FM2 was used to record or analyse data that appear in a publication, please c
 (the same text, with BibTeX, is in the app: Settings › How to cite; GitHub's "Cite this
 repository" reads `CITATION.cff`):
 
-> Isotti, M. (2026). *Fermentation Manager 2 (FM2)* (Version 2.3.1) [Computer software].
-> https://doi.org/10.5281/zenodo.24469781
+> Isotti, M. (2026). *Fermentation Manager 2 (FM2)* (Version 2.3.2) [Computer software].
+> https://doi.org/10.5281/zenodo.24716798
 
-Cite the version you used. Each release is archived on Zenodo with its own DOI (2.3.1:
+Cite the version you used. Each release is archived on Zenodo with its own DOI (2.3.2:
+[10.5281/zenodo.24716798](https://doi.org/10.5281/zenodo.24716798); 2.3.1:
 [10.5281/zenodo.24469781](https://doi.org/10.5281/zenodo.24469781)); the concept DOI
 [10.5281/zenodo.24469780](https://doi.org/10.5281/zenodo.24469780) covers all versions and
 resolves to the latest.

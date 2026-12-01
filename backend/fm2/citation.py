@@ -23,6 +23,7 @@ ORCID = "https://orcid.org/0009-0002-7727-4942"
 CONCEPT_DOI: Optional[str] = "10.5281/zenodo.24469780"
 VERSION_DOIS: dict[str, str] = {
     "2.3.1": "10.5281/zenodo.24469781",
+    "2.3.2": "10.5281/zenodo.24716798",
 }
 LICENSE_ID = "AGPL-3.0-or-later"
 PLEASE_CITE = "If FM2 was used to record or analyse data in a publication, please cite it."
