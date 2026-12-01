@@ -12,8 +12,8 @@ authors:
     given-names: Michele
     orcid: "https://orcid.org/0009-0002-7727-4942"
     affiliation: "University of Milan, Department of Food, Environmental and Nutritional Sciences (DeFENS), Via Celoria 2, Milan, Italy; University of Turin, Department of Agricultural, Forest and Food Sciences (DiSAFA), Largo Braccini 2, Grugliasco (Turin), Italy"
-version: "2.3.1"
-date-released: "2026-11-23"
+version: "2.3.2"
+date-released: "2026-12-01"
 doi: "10.5281/zenodo.24469780"
 identifiers:
   - type: doi
