@@ -4,7 +4,7 @@ import * as echarts from "echarts/core";
 import { CustomChart, ScatterChart } from "echarts/charts";
 import { api, type AnalysisResult, type DoseEpisodes, type LoopPerformance, type Experiment } from "../api";
 import { fmt, usePolling } from "../hooks";
-import { addEndLine } from "../components/charts";
+import { addEndLine, addPhaseLines } from "../components/charts";
 import { C, DataValue, EChart, ExpName, Icon, Segmented, StatusChip } from "../components/ui";
 
 echarts.use([ScatterChart, CustomChart]);
@@ -100,6 +100,8 @@ export function ExperimentAnalysisPage() {
             <DataValue value={fmt(a.summary.peak_base_rate_ml_min, 3)} unit="mL/min" label="Peak base rate" color={C.greenDark} />
             {a.estimated_end && <DataValue value={fmt(a.summary.t_end_h, 1)} unit="h"
               label={`Estimated end · base rate < ${Math.round(a.estimated_end.fraction * 100)} % of peak for ${Math.round(a.estimated_end.hold_h * 60)} min`} color={C.ink} />}
+            {a.estimated_end && <DataValue value={fmt(a.summary.t_exp_h ?? null, 1)} unit="h" label="Exponential phase from" color={C.greenDark} />}
+            {a.estimated_end && <DataValue value={fmt(a.summary.t_exp_end_h ?? null, 1)} unit="h" label="Exponential phase until (peak base rate)" color={C.greenDark} />}
             <DataValue value={a.summary.out_of_limit_events} label="Out-of-limit events" color={a.summary.out_of_limit_events ? "#b30020" : C.ink} />
           </section>
 
@@ -134,7 +136,7 @@ export function ExperimentAnalysisPage() {
               </div>
             )}
             <span className="small muted">Time since start (h). Free y scales. Manual variables: points (mean ± SD where a time point has
-              repeated readings), line = fitted {a.models[model]} model.{a.summary.t_end_h != null && " Dashed vertical line: estimated end of fermentation."} Controller data: mean over each interval;
+              repeated readings), line = fitted {a.models[model]} model.{a.summary.t_end_h != null && " Dashed vertical line: estimated end of fermentation."}{a.summary.t_exp_h != null && " Dotted green lines: start and end of the exponential phase (detected from base dosing)."} Controller data: mean over each interval;
               base rate from the cumulative volume (gaps shown as breaks).</span>
           </section>
 
@@ -190,6 +192,7 @@ function facetOption(a: AnalysisResult, p: PanelDef, tMax: number, showFit: bool
       itemStyle: { color: p.color }, lineStyle: { color: p.color, width: 1.4 } });
   }
   addEndLine(series as object[], a.estimated_end?.t_end_h, true);
+  addPhaseLines(series as object[], a.estimated_end?.t_exp_h, a.estimated_end?.t_exp_end_h, true);
   return {
     animation: false,
     grid: { left: 48, right: 14, top: 8, bottom: 26, show: true, backgroundColor: "#ebebeb", borderWidth: 0 },

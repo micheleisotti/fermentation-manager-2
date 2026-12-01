@@ -27,7 +27,10 @@ from .config import IDLE_HISTORY_S
 from .db import session_scope
 from .drivers.base import DEFAULT_CHANNELS
 from .drivers.base import ControllerDriver, ControllerSnapshot, DriverError
+from .analysis.base_dosing import PhaseParams, detect_phases
 from .models import ControllerReading, Event, Experiment, ExperimentStatus
+
+PHASE_CHECK_S = 900.0     # growth phases are looked for every 15 min, on the recorded readings (restart-safe)
 
 log = logging.getLogger("fm2.acquisition")
 
@@ -65,6 +68,8 @@ class Acquisition:
         self.history: dict[str, deque] = {r: deque() for r in drivers}
         self._next_due: dict[str, float] = {}
         self.alert_params = alert_params
+        self.phase_params = PhaseParams()
+        self._phase_checked: dict[int, float] = {}
         self.clock = clock
         self.notifier = notifier
         self.live: dict[str, LiveState] = {r: LiveState() for r in drivers}
@@ -207,12 +212,46 @@ class Acquisition:
                             severity=ev.severity, message=ev.message, t_h=t_h, at=now)
                 s.add(row)
                 new_events.append(row)
+            if not pre and "ph" in state.channels:
+                new_events += self._phase_events(s, exp, reactor_id, now)
         if self.notifier:
             for ev in new_events:
                 try:
                     self.notifier(ev)
                 except Exception:  # a failing notification channel must never stop recording
                     log.exception("notification failed")
+
+    def _phase_events(self, s: Session, exp: Experiment, reactor_id: str, now: datetime) -> list[Event]:
+        """Acidification, exponential phase and its end (2.3.2): one event each, at the time they happened."""
+        mono = time.monotonic()
+        if mono - self._phase_checked.get(exp.id, 0.0) < PHASE_CHECK_S:
+            return []
+        self._phase_checked[exp.id] = mono
+        sent = set(s.scalars(select(Event.kind).where(Event.experiment_id == exp.id,
+                                                      Event.kind.in_(("phase_acidification", "phase_exponential", "phase_exp_end")))))
+        if len(sent) == 3:
+            return []
+        rows = s.execute(select(ControllerReading.t_h, ControllerReading.ph, ControllerReading.base_cumulative_ml)
+                         .where(ControllerReading.experiment_id == exp.id).order_by(ControllerReading.t_h)).all()
+        if len(rows) < 3:
+            return []
+        t = [r[0] for r in rows]
+        ph = [r[1] if r[1] is not None else float("nan") for r in rows]
+        cum = [r[2] if r[2] is not None else float("nan") for r in rows]
+        p = self.phase_params
+        ph_ = detect_phases(t, cum, t, ph, p)
+        out = []
+        found = [("phase_acidification", ph_.t_acid_h, f"acidification started: pH {p.acid_drop:g} below its starting value"),
+                 ("phase_exponential", ph_.t_exp_h, "exponential phase: the base dosing rate keeps rising"),
+                 ("phase_exp_end", ph_.t_exp_end_h, "end of the exponential phase: base dosing rate past its peak")]
+        for kind, th, text in found:
+            if th is None or kind in sent:
+                continue
+            row = Event(experiment_id=exp.id, reactor_id=reactor_id, kind=kind, severity="info",
+                        message=f"{reactor_id}: {text} (t ≈ {th:.1f} h)", t_h=th, at=now)
+            s.add(row)
+            out.append(row)
+        return out
 
     # -- background thread ---------------------------------------------------------
     def start(self) -> None:

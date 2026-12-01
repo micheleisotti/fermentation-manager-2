@@ -90,11 +90,13 @@ def create_app(settings: Settings, drivers: Optional[dict[str, ControllerDriver]
     acq = Acquisition(drivers, sessions, settings.sampling_interval_s, clock=clock,
                       alert_params=app_settings.alert_params(), notifier=notifier,
                       intervals={r["id"]: r["interval_s"] for r in reactors if r["id"] in drivers})
+    acq.phase_params = app_settings.phase_params()
     backups = BackupManager(db_file, app_settings)
 
     def _apply(section: str, _value: dict) -> None:
         if section == "alerts":          # new thresholds apply to running experiments at once
             acq.alert_params = app_settings.alert_params()
+            acq.phase_params = app_settings.phase_params()
             for st in acq.alert_states.values():
                 st.params = acq.alert_params
     app_settings.on_change(_apply)
@@ -1948,7 +1950,7 @@ def experiment_timeline(exp_id: int, db: Session = Depends(get_db), limit: int =
     return items[:limit]
 
 
-DETECTED_EVENT_KINDS = ("phase_acidification", "phase_exponential", "probably_finished", "finished")
+DETECTED_EVENT_KINDS = ("phase_acidification", "phase_exponential", "phase_exp_end", "probably_finished", "finished")
 
 
 @router.get("/events/recent", response_model=list[S.EventOut])
@@ -2088,7 +2090,9 @@ def experiment_analysis(exp_id: int, request: Request, db: Session = Depends(get
                     "total_base_ml": bd.get("total_ml") if "ph" in ch else None,
                     "peak_base_rate_ml_min": bd.get("peak_rate_ml_min") if "ph" in ch else None,
                     "out_of_limit_events": int(n_out),
-                    "t_end_h": (res.get("estimated_end") or {}).get("t_end_h")},
+                    "t_end_h": (res.get("estimated_end") or {}).get("t_end_h"),
+                    "t_exp_h": (res.get("estimated_end") or {}).get("t_exp_h"),
+                    "t_exp_end_h": (res.get("estimated_end") or {}).get("t_exp_end_h")},
         "models": {k: v[0] for k, v in kinetics.MODELS.items()},
         "manual": manual, "fits": fits, "step_h": step_h, "bin_h": bin_h,
         "series_defs": [{"key": sd.key, "label": sd.label, "unit": sd.unit} for sd in report.CONTROLLER_SERIES
@@ -2155,6 +2159,8 @@ SESSION_PARAMS = [  # (key, label, unit, source); "fit" keys come from the model
     ("t_half_total_h", "Time to 50 % of total base", "h", "controller, cumulative"),
     ("last_hour_rate_ml_min", "Base rate in the last hour", "mL min⁻¹", "slowdown at end of run"),
     ("base_per_final_od", "Total base per final OD600", "mL AU⁻¹", "acid produced per biomass, proxy"),
+    ("t_exp_h", "Start of the exponential phase", "h", "base rate rising (detected phase)"),
+    ("t_exp_end_h", "End of the exponential phase", "h", "peak base rate passed (detected phase)"),
     ("t_end_h", "Estimated end of fermentation", "h", "base rate below the 'probably finished' threshold"),
     # how well the loops held the setpoint (analysis.control): effective mean vs setpoint
     ("ph_mean", "pH, effective mean during regulation", "", "control"),
@@ -2176,8 +2182,13 @@ def _estimated_end(request: Optional[Request], df: pd.DataFrame) -> Optional[dic
     if df.empty or "base_cumulative_ml" not in df:
         return None
     p = _end_params(request)
-    return base_dosing.estimate_end(df["t_h"].astype(float), pd.to_numeric(df["base_cumulative_ml"], errors="coerce"),
-                                    p.finished_fraction, p.finished_hold_s / 3600.0, p.rate_window_s / 3600.0).__dict__
+    t, cum = df["t_h"].astype(float), pd.to_numeric(df["base_cumulative_ml"], errors="coerce")
+    out = base_dosing.estimate_end(t, cum, p.finished_fraction, p.finished_hold_s / 3600.0, p.rate_window_s / 3600.0).__dict__
+    pp = request.app.state.app_settings.phase_params() if request is not None else base_dosing.PhaseParams()
+    ph = pd.to_numeric(df["ph"], errors="coerce") if "ph" in df else None
+    ph_ = base_dosing.detect_phases(t, cum, t if ph is not None else None, ph, pp)
+    out.update({"t_acid_h": ph_.t_acid_h, "t_exp_h": ph_.t_exp_h, "t_exp_end_h": ph_.t_exp_end_h})
+    return out
 
 
 def _control_values(ctrl: dict) -> dict:
@@ -2282,7 +2293,8 @@ def _experiment_values(db: Session, e: Experiment, fit_variable: str, model: str
                                               float(od[-1]) if len(od) else None).__dict__, buffer_factor(e))
     cv = _control_values(control.summarize(df, channels_of(e))) if not df.empty else {}
     if "ph" in channels_of(e) and not df.empty:
-        bd["t_end_h"] = (_estimated_end(request, df) or {}).get("t_end_h")
+        ee = _estimated_end(request, df) or {}
+        bd["t_end_h"], bd["t_exp_h"], bd["t_exp_end_h"] = ee.get("t_end_h"), ee.get("t_exp_h"), ee.get("t_exp_end_h")
     vals = {k: (p.get(k) if src == "fit" else cv.get(k) if src == "control" else bd.get(k)) for k, _, _, src in SESSION_PARAMS}
     return {"values": vals, "fit_error": err, "fit_warnings": p.get("warnings", [])}
 
@@ -2647,7 +2659,10 @@ def export_tables(db: Session, exp_id: int, blocks=EXPORT_BLOCKS, resample_min: 
         rd = _readings_df(db, exp_id)
         if not rd.empty and "ph" in channels_of(e):
             end = _estimated_end(request, rd) or {}
-            rows += [{"block": "base dosing", "parameter": "estimated_end_h", "value": end.get("t_end_h")},
+            rows += [{"block": "base dosing", "parameter": "exponential_phase_start_h", "value": end.get("t_exp_h")},
+                     {"block": "base dosing", "parameter": "exponential_phase_end_h", "value": end.get("t_exp_end_h")},
+                     {"block": "base dosing", "parameter": "acidification_start_h", "value": end.get("t_acid_h")},
+                     {"block": "base dosing", "parameter": "estimated_end_h", "value": end.get("t_end_h")},
                      {"block": "base dosing", "parameter": "estimated_end_rule",
                       "value": f"base rate < {end.get('fraction', 0):.0%} of peak for {end.get('hold_h', 0) * 60:.0f} min"}]
         if not rd.empty:

@@ -28,6 +28,8 @@ NOTIFY_RULES = {
     "silent": ("controller_silent", "controller_restored"),
     "external": ("external_setpoint_change",),
     "finished": ("probably_finished",),
+    "phases": ("phase_acidification", "phase_exponential", "phase_exp_end"),
+    "rules": ("rule_action", "rule_refused", "rule_error"),
     "loops": ("loop_switched_off", "loop_switched_on"),
 }
 
@@ -50,13 +52,14 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "alerts": {
         "out_of_limits_after_min": 3.0, "rearm_min": 10.0, "ph_tolerance": 0.05, "temp_tolerance": 0.5,
         "hold_min": 2.0, "silent_after_min": 5.0, "finished_fraction_pct": 10.0, "finished_hold_min": 30.0,
+        "acid_drop_ph": 0.25, "exp_rise_ratio": 1.3, "exp_min_rate_ml_h": 0.5, "exp_end_drop_pct": 20.0,
     },
     "notifications": {
         "channel": "none",                       # "none" | "ntfy" | "telegram"
         "ntfy_server": "https://ntfy.sh", "ntfy_topic": "", "ntfy_token": "",
         "telegram_token": "", "telegram_chat_id": "",
         "rules": {"limits": True, "setpoint_ph": True, "setpoint_t": True, "silent": True,
-                  "external": True, "finished": True, "loops": True},
+                  "external": True, "finished": True, "loops": True, "phases": True, "rules": True},
     },
     "backup": {
         "enabled": False, "destination": "", "every_h": 24, "keep": 14,
@@ -121,6 +124,10 @@ def _validate(section: str, v: dict) -> dict:
             "silent_after_min": _num(v, "silent_after_min", 1, 240),
             "finished_fraction_pct": _num(v, "finished_fraction_pct", 1, 90),
             "finished_hold_min": _num(v, "finished_hold_min", 5, 720),
+            "acid_drop_ph": _num(v, "acid_drop_ph", 0.01, 3),
+            "exp_rise_ratio": _num(v, "exp_rise_ratio", 1.05, 5),
+            "exp_min_rate_ml_h": _num(v, "exp_min_rate_ml_h", 0, 100),
+            "exp_end_drop_pct": _num(v, "exp_end_drop_pct", 5, 90),
         }
     if section == "notifications":
         ch = v.get("channel", "none")
@@ -224,6 +231,12 @@ class AppSettings:
 
     def allowed_loops(self, reactor_id: str) -> list[str]:
         return list(self.get("loops")["allowed"].get(reactor_id, DEFAULT_ALLOWED_LOOPS))
+
+    def phase_params(self):
+        from ..analysis.base_dosing import PhaseParams
+        a = self.get("alerts")
+        return PhaseParams(acid_drop=a.get("acid_drop_ph", 0.25), rise_ratio=a.get("exp_rise_ratio", 1.3),
+                           min_rate_ml_h=a.get("exp_min_rate_ml_h", 0.5), peak_drop=a.get("exp_end_drop_pct", 20.0) / 100.0)
 
     def alert_params(self) -> AlertParams:
         a = self.get("alerts")

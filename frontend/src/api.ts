@@ -110,7 +110,8 @@ export interface BaseDosing {
   total_ml: number | null; peak_rate_ml_min: number | null; t_peak_h: number | null; t_half_total_h: number | null;
   last_hour_rate_ml_min: number | null; n_doses: number | null; base_per_final_od: number | null;
 }
-export interface EstimatedEnd { t_end_h: number | null; t_notified_h: number | null; fraction: number; hold_h: number; window_h: number }
+export interface EstimatedEnd { t_end_h: number | null; t_notified_h: number | null; fraction: number; hold_h: number; window_h: number;
+  t_acid_h?: number | null; t_exp_h?: number | null; t_exp_end_h?: number | null }
 export interface LoopPerformance {
   loop: string; label: string; unit: string; tolerance: number; regulated: boolean; t_reached_h: number | null;
   regulated_h: number | null; loop_state_recorded: boolean; setpoint_mean: number | null; setpoint_changes: number;
@@ -127,7 +128,8 @@ export interface AnalysisResult {
   experiment: { id: number; code: string; reactor_id: string; channels: Channel[];
     partner: { id: number; code: string; reactor_id: string; status: Status; parallel_run: string } | null };
   summary: { recorded_h: number | null; final_od: number | null; max_afu: number | null; total_base_ml: number | null;
-    peak_base_rate_ml_min: number | null; out_of_limit_events: number; t_end_h?: number | null };
+    peak_base_rate_ml_min: number | null; out_of_limit_events: number; t_end_h?: number | null;
+    t_exp_h?: number | null; t_exp_end_h?: number | null };
   models: Record<string, string>;
   manual: Record<string, { unit: string; category: string; t: number[]; mean: number[]; sd: (number | null)[]; n: number[] }>;
   fits: Record<string, { params?: FitParams; curve?: { t: number[]; y: number[] }; error?: string; skipped?: boolean }>;
@@ -360,7 +362,8 @@ export interface Range { min: number; max: number; max_step: number }
 export interface AppSettings {
   remote: { allow_remote_setpoints: boolean; app_url?: string; ranges: Record<"ph" | "temperature" | "stirrer", Range> };
   alerts: { out_of_limits_after_min: number; rearm_min: number; ph_tolerance: number; temp_tolerance: number;
-    hold_min: number; silent_after_min: number; finished_fraction_pct: number; finished_hold_min: number };
+    hold_min: number; silent_after_min: number; finished_fraction_pct: number; finished_hold_min: number;
+    acid_drop_ph: number; exp_rise_ratio: number; exp_min_rate_ml_h: number; exp_end_drop_pct: number };
   notifications: { channel: "none" | "ntfy" | "telegram"; ntfy_server: string; ntfy_topic: string; ntfy_token: string;
     telegram_token: string; telegram_chat_id: string; rules: Record<string, boolean> };
   backup: { enabled: boolean; destination: string; every_h: number; keep: number; on_end_of_production: boolean; csv_per_experiment: boolean;

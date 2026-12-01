@@ -221,7 +221,7 @@ function FermentationView({ e, partner, onChange }: { e: Experiment; partner?: E
               {chip(showLim, "Limits", () => setShowLim(!showLim))}
               {partner && chip(showPartner, `Paired ${partner.reactor_id}`, () => setShowPartner(!showPartner))}
               {chip(showDetected, `Detected events${detected.length ? ` (${detected.length})` : ""}`, () => setShowDetected(!showDetected),
-                detected.length ? "" : "No detected events yet (phase detection comes after calibration)")}
+                detected.length ? "" : "No detected events yet: acidification, exponential phase and its end, probably finished")}
             </div>
             <EChart option={trendWithEvents} className="chart tall" ariaLabel="Trends over time since start" />
           </section>}

@@ -282,6 +282,8 @@ export function SettingsPage() {
     { k: "external", t: "Setpoint changed on the controller", d: "A change not made from this software" },
     { k: "loops", t: "Control loop switched at the controller", d: "A loop of a channel in use switched off (alert) or on, not by this software" },
     { k: "finished", t: "Fermentation probably finished", d: `Base rate below ${a.finished_fraction_pct} % of its peak for ${a.finished_hold_min} min` },
+    { k: "phases", t: "Growth phases detected", d: `Acidification (pH ${a.acid_drop_ph ?? 0.25} below the start), exponential phase (base rate rising ×${a.exp_rise_ratio ?? 1.3} in 30 min, above ${a.exp_min_rate_ml_h ?? 0.5} mL/h) and its end (rate ${a.exp_end_drop_pct ?? 20} % below the peak for 20 min)` },
+    { k: "rules", t: "Rules", d: "A rule acted (dose, setpoint), was refused (e.g. setpoint outside the process limits) or failed" },
   ];
   const ALERT_FIELDS: { k: keyof typeof a; label: string; unit: string }[] = [
     { k: "out_of_limits_after_min", label: "Out of limits for", unit: "min" },
@@ -292,6 +294,10 @@ export function SettingsPage() {
     { k: "silent_after_min", label: "Controller silent after", unit: "min" },
     { k: "finished_fraction_pct", label: "Finished: base rate below", unit: "% of peak" },
     { k: "finished_hold_min", label: "Finished: for", unit: "min" },
+    { k: "acid_drop_ph", label: "Acidification: pH below the start by", unit: "pH" },
+    { k: "exp_rise_ratio", label: "Exponential: rate rising by", unit: "× in 30 min" },
+    { k: "exp_min_rate_ml_h", label: "Exponential: rate at least", unit: "mL/h" },
+    { k: "exp_end_drop_pct", label: "End of exponential: rate below peak by", unit: "%" },
   ];
 
   return (

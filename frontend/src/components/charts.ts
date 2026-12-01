@@ -27,6 +27,19 @@ export function addEndLine(series: object[], endH: number | null | undefined, co
     label: compact ? { show: false } : { formatter: `est. end ${endH.toFixed(1)} h`, position: "insideEndTop", color: C.ink, fontSize: 10 } });
 }
 
+/** Detected growth phases (2.3.2): dotted lines at the start and at the end of the exponential phase. */
+export function addPhaseLines(series: object[], expH: number | null | undefined, expEndH: number | null | undefined, compact = false) {
+  if (!series.length || (expH == null && expEndH == null)) return;
+  const s0 = series[0] as { markLine?: { symbol?: string; silent?: boolean; data: object[] } };
+  s0.markLine = s0.markLine ?? { symbol: "none", silent: true, data: [] };
+  s0.markLine.symbol = "none";
+  for (const [x, txt] of [[expH, "exp. phase"], [expEndH, "end exp."]] as const) {
+    if (x == null) continue;
+    s0.markLine.data.push({ xAxis: x, lineStyle: { color: C.greenDark, type: "dotted", width: 1.4, opacity: 0.9 },
+      label: compact ? { show: false } : { formatter: `${txt} ${x.toFixed(1)} h`, position: "insideEndTop", color: C.greenDark, fontSize: 10 } });
+  }
+}
+
 /** Manual measurements for the trend chart: points by variable name. */
 export type ManualPoints = Record<string, { unit: string; t: number[]; y: number[] }>;
 export const MANUAL_PREFIX = "m:";
